@@ -14,7 +14,7 @@ export const LEVELS = [
     ],
   },
   {
-    id: 'haste', name: 'Haste', battery: 46,
+    id: 'haste', name: 'Haste', battery: 42,
     line: 'Running starves the light. Too slow, and the battery dies.',
     map: [
       '+---+---+---+---+---+---+---+',

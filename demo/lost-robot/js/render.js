@@ -26,16 +26,26 @@ export class Renderer {
     this.light = canvas(8, 8);
     this.lctx = this.light.getContext('2d');
     this.calm = false; // reduced motion
+    this.focus = [0.5, 0.5]; // where on the screen the robot sits
     this.axis = [1, 0];
     this.memory = new Map();
+    this.quality = 1;
+    this.slow = 0;
+    this.sharp = false; // full resolution for still pictures
     this.resize();
   }
 
+  // Trade sharpness for smoothness when frames stay slow (under ~32 a second).
+  pace(dt) {
+    this.slow = Math.max(0, this.slow + (dt > 0.031 ? 1 : -0.5));
+    if (this.slow > 40 && this.dpr > 0.6) { this.quality *= 0.75; this.slow = 0; this.resize(); }
+  }
+
   resize() {
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const dpr = Math.min(2, window.devicePixelRatio || 1) * (this.sharp ? 1 : this.quality);
     this.w = this.el.clientWidth; this.h = this.el.clientHeight; this.dpr = dpr;
     this.el.width = Math.round(this.w * dpr); this.el.height = Math.round(this.h * dpr);
-    this.light.width = Math.ceil(this.w / 2.5); this.light.height = Math.ceil(this.h / 2.5);
+    this.light.width = Math.ceil(this.w / 3); this.light.height = Math.ceil(this.h / 3);
   }
 
   reset() { this.cam = null; this.memory.clear(); }
@@ -64,6 +74,29 @@ export class Renderer {
       e.x.putImageData(e.img, 0, 0);
     }
     return e.c;
+  }
+
+  // The outline of the true walls, traced along the cell edges.
+  truthPath(world) {
+    if (world._path) return world._path;
+    const p = new Path2D(), { width: W, height: H } = world;
+    const seam = (horizontal, n, m, a, b) => {
+      for (let i = 0; i <= n; i++) {
+        let from = -1;
+        for (let j = 0; j <= m; j++) {
+          const edge = j < m && a(i, j) !== b(i, j);
+          if (edge && from < 0) from = j;
+          if (!edge && from >= 0) {
+            if (horizontal) { p.moveTo(from * RES, i * RES); p.lineTo(j * RES, i * RES); } else { p.moveTo(i * RES, from * RES); p.lineTo(i * RES, j * RES); }
+            from = -1;
+          }
+        }
+      }
+    };
+    const occ = (i, j) => i >= 0 && j >= 0 && i < H && j < W && world.occ[i * W + j] === 1;
+    seam(true, H, W, (i, j) => occ(i - 1, j), (i, j) => occ(i, j));
+    seam(false, W, H, (j, i) => occ(i, j - 1), (j, i) => occ(i, j));
+    return (world._path = p);
   }
 
   truthImage(world) {
@@ -142,17 +175,17 @@ export class Renderer {
     return this.cam;
   }
 
-  toScreen(x, y) { const c = this.cam; return [(x - c.x) * c.s + this.w / 2, (y - c.y) * c.s + this.midY]; }
+  toScreen(x, y) { const c = this.cam; return [(x - c.x) * c.s + this.midX, (y - c.y) * c.s + this.midY]; }
 
   world(ctx, k = 1) {
     const c = this.cam;
-    ctx.setTransform(k * c.s, 0, 0, k * c.s, k * (this.w / 2 - c.x * c.s), k * (this.midY - c.y * c.s));
+    ctx.setTransform(k * c.s, 0, 0, k * c.s, k * (this.midX - c.x * c.s), k * (this.midY - c.y * c.s));
   }
 
   // t: 0..1 between two ticks. now: seconds, for things that breathe.
   draw(game, t, dt, now, stick = null) {
     const { ctx, lctx, dpr } = this, me = game.me;
-    this.midY = this.h * 0.5;
+    this.midX = this.w * this.focus[0]; this.midY = this.h * this.focus[1];
     const ghosts = this.ghosts(me.filter, t);
     const cam = this.camera(ghosts, dt);
     const low = game.battery / game.capacity;
@@ -166,7 +199,7 @@ export class Renderer {
     // What you remember: cold and soft.
     this.world(ctx, dpr);
     ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
+    ctx.imageSmoothingQuality = 'low'; // 'high' cost 30 ms a frame without a GPU
     const g = me.grid;
     ctx.globalAlpha = 0.72;
     ctx.drawImage(this.mapImage(me), 0, 0, g.width * RES, g.height * RES);
@@ -176,13 +209,13 @@ export class Renderer {
     // What you see: once per guess.
     const { light, walls } = this.shape(me);
     const lk = this.light.width / this.w;
+    // Few guesses, drawn strongly: faint copies would band in 8-bit colour.
+    const some = ghosts.radius < 0.03 ? [ghosts[4], ghosts[12], ghosts[20]] : ghosts.filter((_, i) => i % 2 === 0);
     lctx.setTransform(1, 0, 0, 1, 0, 0);
     lctx.globalCompositeOperation = 'source-over';
     lctx.clearRect(0, 0, this.light.width, this.light.height);
     lctx.globalCompositeOperation = 'lighter';
     if (me.scan) {
-      // Few guesses, drawn strongly: faint copies would band in 8-bit colour.
-      const some = ghosts.radius < 0.03 ? [ghosts[4], ghosts[12], ghosts[20]] : ghosts.filter((_, i) => i % 2 === 0);
       const fills = LAMP.map(([r, q, b]) => {
         const f = lctx.createRadialGradient(0, 0, 0.1, 0, 0, me.range);
         f.addColorStop(0, `rgba(${r},${q},${b},1)`);
@@ -197,15 +230,25 @@ export class Renderer {
         lctx.fillStyle = fills[p.tint];
         lctx.fill(light);
       }
+      // The glow around the walls is soft anyway, so it is drawn small too.
+      lctx.globalAlpha = 1; lctx.lineCap = 'round'; lctx.lineWidth = 9 / cam.s;
+      for (const p of some) {
+        this.world(lctx, lk);
+        lctx.translate(p.x, p.y); lctx.rotate(p.th);
+        const [r, q, b] = TINTS[p.tint];
+        lctx.strokeStyle = `rgba(${r},${q},${b},${(0.8 / some.length) * lamp})`;
+        lctx.stroke(walls);
+      }
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = 'lighter';
     ctx.drawImage(this.light, 0, 0, this.el.width, this.el.height);
     if (me.scan) {
       ctx.lineCap = 'round';
+      const few = ghosts.radius < 0.03 ? some : ghosts; // stacked copies need not all be drawn
       const pass = (width, alpha) => {
         ctx.lineWidth = width / cam.s;
-        for (const p of ghosts) {
+        for (const p of few) {
           this.world(ctx, dpr);
           ctx.translate(p.x, p.y); ctx.rotate(p.th);
           const [r, q, b] = TINTS[p.tint];
@@ -213,8 +256,7 @@ export class Renderer {
           ctx.stroke(walls);
         }
       };
-      pass(8, 0.9 / GHOSTS);
-      pass(1.9, 4.2 / GHOSTS);
+      pass(2.2, 3 / few.length); // a third of them share a tint: 3 / n makes it exactly full;
     }
 
     this.world(ctx, dpr);
@@ -227,7 +269,7 @@ export class Renderer {
       this.world(ctx, dpr);
       ctx.translate(p.x, p.y); ctx.rotate(p.th);
       const [r, q, b] = TINTS[p.tint];
-      ctx.fillStyle = ctx.strokeStyle = `rgba(${r},${q},${b},${4 / GHOSTS})`;
+      ctx.fillStyle = ctx.strokeStyle = `rgba(${r},${q},${b},${3 / GHOSTS})`;
       ctx.lineWidth = 0.035;
       ctx.beginPath(); ctx.arc(0, 0, ROBOT_RADIUS * 0.86, 0, TAU); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(0.15, 0); ctx.lineTo(-0.07, -0.09); ctx.lineTo(-0.07, 0.09); ctx.fill();
@@ -240,7 +282,7 @@ export class Renderer {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const close = low < 0.25 ? 1 - low / 0.25 : 0;
     const rad = Math.hypot(this.w, this.h) / 2;
-    const v = ctx.createRadialGradient(this.w / 2, this.midY, rad * (0.42 - 0.2 * close), this.w / 2, this.midY, rad * (1.02 - 0.3 * close));
+    const v = ctx.createRadialGradient(this.midX, this.midY, rad * (0.42 - 0.2 * close), this.midX, this.midY, rad * (1.02 - 0.3 * close));
     v.addColorStop(0, 'rgba(5,7,10,0)'); v.addColorStop(1, 'rgba(5,7,10,0.96)');
     ctx.fillStyle = v; ctx.fillRect(0, 0, this.w, this.h);
     this.grain(ctx, now);
@@ -251,7 +293,7 @@ export class Renderer {
   grain(ctx, now) {
     if (!this.noise) {
       const c = canvas(160, 160), x = c.getContext('2d'), img = x.createImageData(160, 160);
-      for (let i = 0; i < img.data.length; i += 4) { img.data[i] = img.data[i + 1] = img.data[i + 2] = Math.random() * 255; img.data[i + 3] = 13; }
+      for (let i = 0; i < img.data.length; i += 4) { img.data[i] = img.data[i + 1] = img.data[i + 2] = Math.random() * 255; img.data[i + 3] = 9; }
       x.putImageData(img, 0, 0);
       this.noise = ctx.createPattern(c, 'repeat');
     }
@@ -348,7 +390,7 @@ export class Renderer {
     const [sx, sy] = this.toScreen(at[0], at[1]);
     const m = 34, top = 84, bottom = this.h - 96;
     if (sx > m && sx < this.w - m && sy > top && sy < bottom) return;
-    const cx = this.w / 2, cy = this.midY, a = Math.atan2(sy - cy, sx - cx);
+    const cx = this.midX, cy = this.midY, a = Math.atan2(sy - cy, sx - cx);
     const tx = Math.cos(a) > 0 ? (this.w - m - cx) / Math.cos(a) : (m - cx) / Math.cos(a);
     const ty = Math.sin(a) > 0 ? (bottom - cy) / Math.sin(a) : (top - cy) / Math.sin(a);
     const d = Math.min(Math.abs(tx), Math.abs(ty));
@@ -377,13 +419,25 @@ export class Renderer {
     const ctx = el.getContext('2d'), g = rival.grid, b = rival.brain;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    const s = Math.min((w - 12) / (g.width * RES), (h - 12) / (g.height * RES));
-    ctx.translate((w - g.width * RES * s) / 2, (h - g.height * RES * s) / 2);
-    ctx.scale(s, s);
-    ctx.drawImage(this.mapImage(rival), 0, 0, g.width * RES, g.height * RES);
     if (rival._edgeTick === undefined || rival.ticks - rival._edgeTick > 8) {
       rival._edgeTick = rival.ticks; rival._edges = detectFrontiers(g, b.ignored);
+      let x0 = g.width, y0 = g.height, x1 = 0, y1 = 0;
+      for (let c = 0; c < g.logOdds.length; c++) {
+        if (!g.logOdds[c]) continue;
+        const i = (c / g.width) | 0, j = c % g.width;
+        if (j < x0) x0 = j; if (j > x1) x1 = j; if (i < y0) y0 = i; if (i > y1) y1 = i;
+      }
+      rival._box = [x0 * RES, y0 * RES, Math.max(3, (x1 - x0) * RES), Math.max(3, (y1 - y0) * RES)];
     }
+    // Fit what it knows so far, easing as that grows.
+    const [bx, by, bw, bh] = rival._box, fit = Math.min((w - 24) / bw, (h - 24) / bh, 60);
+    const to = [bx + bw / 2, by + bh / 2, fit], v = rival._view || (rival._view = to.slice());
+    for (let q = 0; q < 3; q++) v[q] += (to[q] - v[q]) * (this.calm ? 1 : 0.06);
+    const s = v[2];
+    ctx.translate(w / 2, h / 2);
+    ctx.scale(s, s);
+    ctx.translate(-v[0], -v[1]);
+    ctx.drawImage(this.mapImage(rival), 0, 0, g.width * RES, g.height * RES);
     ctx.fillStyle = 'rgba(255,196,107,0.85)';
     for (const c of rival._edges) ctx.fillRect((c % g.width) * RES, ((c / g.width) | 0) * RES, RES * 1.4, RES * 1.4);
     ctx.lineWidth = 1 / s;
@@ -393,6 +447,16 @@ export class Renderer {
       ctx.beginPath(); ctx.moveTo(rival.pose[0], rival.pose[1]); ctx.lineTo(o.x, o.y); ctx.stroke();
     }
     ctx.setLineDash([]);
+    // The score of each edge it is weighing.
+    if (b.options.length > 1) ctx.font = `600 ${11 / s}px ui-sans-serif, system-ui, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const o of b.options.length > 1 ? b.options : []) {
+      const text = String(Math.round(o.score)), tw = ctx.measureText(text).width / 2 + 4 / s, on = o === b.choice;
+      ctx.fillStyle = on ? '#fff' : 'rgba(5,7,10,0.85)';
+      ctx.beginPath(); ctx.roundRect(o.x - tw, o.y - 8 / s, tw * 2, 16 / s, 4 / s); ctx.fill();
+      ctx.fillStyle = on ? '#0a0f14' : '#d8e2ea';
+      ctx.fillText(text, o.x, o.y);
+    }
     if (b.path.length) {
       ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 1.6 / s;
       ctx.beginPath(); ctx.moveTo(rival.pose[0], rival.pose[1]);
@@ -417,8 +481,12 @@ export class Renderer {
     ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * ox, dpr * oy);
     ctx.imageSmoothingEnabled = true;
     const mine = mode !== 'true', truth = mode !== 'mine', n = agent.trail.length;
-    if (mine) { ctx.globalAlpha = mode === 'both' ? 0.75 : 1; ctx.drawImage(this.mapImage(agent), 0, 0, W, H); }
-    if (truth) { ctx.globalAlpha = (mode === 'both' ? 0.62 : 0.95) * Math.min(1, k * 1.6); ctx.drawImage(this.truthImage(world), 0, 0, W, H); }
+    if (mine) { ctx.globalAlpha = 1; ctx.drawImage(this.mapImage(agent), 0, 0, W, H); }
+    if (truth) { 
+      const show = Math.min(1, k * 1.6);
+      ctx.globalAlpha = (mode === 'both' ? 0.16 : 0.5) * show; ctx.drawImage(this.truthImage(world), 0, 0, W, H);
+      ctx.globalAlpha = 0.95 * show; ctx.strokeStyle = 'rgb(255,196,107)'; ctx.lineWidth = 1.5 / s; ctx.stroke(this.truthPath(world));
+    }
     ctx.globalAlpha = 1;
     const upto = Math.max(1, Math.floor(n * Math.min(1, k * 1.1)));
     const line = (a, color, dash) => {

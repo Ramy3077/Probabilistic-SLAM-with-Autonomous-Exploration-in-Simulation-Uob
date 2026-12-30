@@ -35,10 +35,8 @@ h1 { font-size: clamp(52px, 9vw, 116px); line-height: 0.95; letter-spacing: -0.0
 .small { font-size: 14px; color: var(--dim); margin: 0; min-height: 21px; }
 .floors { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 6px 0 0; padding: 0; }
 .floors button { background: none; border: 0; border-radius: 6px; padding: 8px 2px; color: var(--dim); font-size: 15px; }
-.floors button:hover:not(:disabled) { color: var(--text); }
+.floors button:hover { color: var(--text); }
 .floors button[data-done="true"]::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; border: 2px solid var(--door); }
-.floors button:disabled { color: #586874; cursor: default; }
-.floors button:disabled:active { transform: none; }
 
 /* In play. */
 .hud { position: fixed; inset: 0; pointer-events: none; }
@@ -66,8 +64,8 @@ h1 { font-size: clamp(52px, 9vw, 116px); line-height: 0.95; letter-spacing: -0.0
 .feel circle:nth-child(3) { fill: #6884ff; transform: translate(calc(var(--gap, 0) * 1px), calc(var(--gap, 0) * 0.5px)); }
 .feel[data-feel="lost"] { border: 1px dashed var(--amber); color: var(--amber); }
 
-.rival { position: absolute; top: 72px; right: 14px; width: min(320px, 28vw); margin: 0; background: rgba(5, 7, 10, 0.82); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-.rival canvas { display: block; width: 100%; height: 170px; }
+.rival { position: absolute; top: 72px; right: 14px; width: min(340px, 30vw); margin: 0; background: rgba(5, 7, 10, 0.82); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.rival canvas { display: block; width: 100%; height: 230px; }
 .rival figcaption { padding: 6px 12px 10px; font-size: 13px; line-height: 1.4; color: var(--dim); min-height: 52px; font-variant-numeric: tabular-nums; }
 .rival b { color: var(--text); font-weight: 600; }
 
@@ -101,8 +99,8 @@ h2 { margin: 0; font-size: clamp(30px, 4vw, 46px); line-height: 1.1; letter-spac
   .title { background: linear-gradient(0deg, rgba(5, 7, 10, 0.96) 40%, rgba(5, 7, 10, 0) 78%); }
   .battery-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .battery[data-low="true"] .battery-word { position: static; width: auto; height: auto; clip-path: none; }
-  .rival { left: 14px; right: 14px; top: 70px; width: auto; display: grid; grid-template-columns: 46% 1fr; align-items: center; }
-  .rival canvas { height: 104px; }
+  .rival { left: 14px; right: 14px; top: 70px; width: auto; display: grid; grid-template-columns: 56% 1fr; align-items: center; }
+  .rival canvas { height: 132px; }
   .rival figcaption { padding: 8px 12px; }
   .rival b { display: block; }
   .screen.end { padding: 18px 14px; gap: 12px; }

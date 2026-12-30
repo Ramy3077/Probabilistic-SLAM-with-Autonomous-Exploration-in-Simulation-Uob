@@ -2,7 +2,7 @@
 import { LEVELS } from './levels.js';
 import { generateFloor } from './generator.js';
 import { Game } from './game.js';
-import { Autopilot } from './autopilot.js';
+import { Autopilot, Veteran } from './autopilot.js';
 import { Renderer } from './render.js';
 import { Sound } from './audio.js';
 import { Input } from './input.js';
@@ -22,9 +22,9 @@ const save = (() => {
   return { data, write() { try { localStorage.setItem('lost-robot', JSON.stringify(data)); } catch { /* private mode */ } } };
 })();
 
-const RACE = { battery: 240, depth: 3 };
+const RACE = { battery: 240, depth: 2 }; // sizes where the explorer takes about a minute
 let screen = 'title', game = null, pilot = null, run = null;
-let acc = 0, last = 0, reveal = null, said = new Set(), whisperUntil = 0, lowSaid = false;
+let acc = 0, last = 0, reveal = null, said = new Set(), whisperUntil = 0, lowSaid = false, whisperKey = '';
 
 // --- starting things ---
 // run: {kind: 'floor', index} | {kind: 'endless', seed, depth} | {kind: 'race', seed}
@@ -33,21 +33,33 @@ function start(next) {
   let level;
   if (run.kind === 'floor') level = LEVELS[run.index];
   else if (run.kind === 'endless') level = generateFloor(run.seed, run.depth);
-  else level = { ...generateFloor(run.seed, RACE.depth - 1), name: 'Race', battery: RACE.battery, line: 'Same building, same light. It never runs, and it never guesses.' };
+  else level = { ...raceFloor(), name: 'Race', battery: RACE.battery, line: 'The explorer has the same light, and never runs.' };
   run.try = (run.try || 0) + 1;
   game = new Game(level, { seed: params.has('seed') ? Number(params.get('seed')) : (Date.now() + run.try) % 100000, race: run.kind === 'race' });
-  pilot = params.has('auto') ? new Autopilot(game, { speed: Number(params.get('auto')) || R.WALK }) : null;
+  const auto = params.get('auto'); // ?auto=vet or ?auto=0.7 plays by itself, for tests and screenshots
+  pilot = auto === null ? null : auto === 'vet' ? new Veteran(game) : new Autopilot(game, { speed: Number(auto) || R.WALK });
   said = new Set(); lowSaid = false; whisperUntil = 0; acc = 0;
   view.reset(); input.clear(); sound.start();
   $('floor').textContent = level.name;
   $('rival').hidden = !game.rival;
+  $('battery').hidden = !!game.rival; // a race is decided by the door
   $('battery').setAttribute('aria-valuemax', Math.round(level.battery));
   show('play');
   say(level.line || (game.person ? 'Someone is down here.' : 'Find the door.'), 5);
 }
 
+// A race needs some building between the start and the door.
+function raceFloor() {
+  for (;; run.seed++) {
+    const f = generateFloor(run.seed, RACE.depth);
+    if (f.report.route > 14) return f;
+  }
+}
+
 function show(name) {
   screen = name;
+  aim();
+  if (view.sharp !== (name === 'end')) { view.sharp = name === 'end'; view.resize(); }
   document.body.dataset.screen = name;
   $('title').hidden = name !== 'title';
   $('hud').hidden = name !== 'play' && name !== 'paused';
@@ -59,6 +71,12 @@ function show(name) {
   if (focus) $(focus).focus({ preventScroll: true }); else document.activeElement?.blur?.();
 }
 
+// The robot sits clear of the title text and of the explorer's panel.
+function aim() {
+  const narrow = innerWidth <= 640;
+  view.focus = screen === 'title' ? (narrow ? [0.5, 0.24] : [0.7, 0.5]) : game?.rival && narrow ? [0.5, 0.58] : [0.5, 0.5];
+}
+
 function home() {
   game = new Game(LEVELS[4], { seed: Math.floor(Math.random() * 1000), particles: 300 });
   pilot = new Autopilot(game);
@@ -67,7 +85,6 @@ function home() {
     const li = document.createElement('li'), b = document.createElement('button');
     b.textContent = l.name;
     b.dataset.done = save.data.done.includes(l.id);
-    b.disabled = i > 0 && !save.data.done.includes(LEVELS[i - 1].id) && !save.data.done.includes(l.id);
     b.onclick = () => start({ kind: 'floor', index: i });
     li.append(b);
     return li;
@@ -83,6 +100,7 @@ const nextFloor = () => Math.max(0, LEVELS.findIndex((l) => !save.data.done.incl
 function say(text, seconds = 4, key = text) {
   if (!text || said.has(key)) return;
   said.add(key);
+  whisperKey = key;
   $('whisper').textContent = text;
   $('whisper').classList.add('show');
   whisperUntil = game.time + seconds;
@@ -101,6 +119,7 @@ function hear(e) {
   sound.event(e);
   if (e.type === 'exitSeen' && !game.returning) say(game.needsPerson ? 'A door. Not without them.' : 'That is the door.', 3.5);
   if (e.type === 'feel' && e.to === 'lost') say(game.me.modes.length > 1 ? 'You could be any of these.' : 'You are not sure any more. Stop and look.', 4, 'lost');
+  if (e.type === 'feel' && e.to === 'sure' && whisperKey === 'lost') whisperUntil = 0;
   if (e.type === 'found') say(game.returning ? 'They follow you. Take them back.' : 'They follow you. Find the door.', 4.5);
   if (e.type === 'wrongDoor') say('The door should be here.', 4);
   if (e.type === 'lampOff') say('Dark. The wheels are all you have.', 3);
@@ -129,8 +148,8 @@ function hud() {
   if (game.rival) {
     view.drawRival($('rivalView'), game.rival);
     const c = game.rival.brain.choice;
-    const text = !c ? 'is looking around.' : c.goal ? `has seen the door, ${c.cost.toFixed(1)} m away.`
-      : `goes where ${c.size} edge cells are worth ${c.cost.toFixed(1)} m of driving.`;
+    const text = !c ? 'is looking around.' : c.door ? `has seen the door, ${c.cost.toFixed(1)} m away.`
+      : `heads for the best unknown edge: ${c.size > 60 ? 'a big one' : c.size > 20 ? 'a middling one' : 'a small one'}, ${c.cost.toFixed(1)} m away.`;
     if ($('rivalSays').textContent !== text) $('rivalSays').textContent = text;
   }
 }
@@ -147,11 +166,11 @@ function finish() {
     : game.reason === 'beaten' ? 'The explorer got out first' : 'The battery died';
   $('endLine').textContent = game.reason === 'beaten'
     ? 'It looked at every edge of its map and weighed size against distance. That was enough.'
-    : s.worstError > 0.5 ? `At worst you were ${s.worstError.toFixed(1)} m from where you thought.`
-      : off > 0.25 ? `You were ${off.toFixed(1)} m from where you thought.`
-        : 'You always knew where you were.';
+    : !won && off > 0.3 ? `You were ${off.toFixed(1)} m from where you thought.`
+      : s.worstError > 0.3 ? `At worst you were ${s.worstError.toFixed(1)} m from where you thought.`
+        : won ? 'You always knew where you were.' : 'You knew where you were. There was no time left.';
   const facts = [['Time', `${s.time.toFixed(0)} s`], ['Walls you drew right', `${Math.round(s.wallsRight * 100)}%`], ['Time lost', `${s.lostTime.toFixed(0)} s`], ['Knocks', s.bumps]];
-  if (won) facts.splice(1, 0, ['Battery left', Math.round(s.battery)]);
+  if (won && !game.rival) facts.splice(1, 0, ['Battery left', Math.round(s.battery)]);
   $('facts').replaceChildren(...facts.map(([k, v]) => {
     const d = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
     dt.textContent = k; dd.textContent = v; d.append(dt, dd);
@@ -162,7 +181,7 @@ function finish() {
   $('again').hidden = !won;
   $('who').hidden = !game.rival;
   reveal = { at: performance.now(), mode: 'both', who: 'me', from: 0 };
-  press('mode', 'both'); press('who', 'me');
+  press('mode', 'both'); press('who', 'me'); names('me');
   setTimeout(() => { if (game.state !== 'play') { show('end'); reveal.at = performance.now(); } }, calm.matches ? 0 : 900);
 }
 
@@ -174,6 +193,14 @@ function advance() {
   return start({ kind: 'race', seed: newSeed() });
 }
 const newSeed = () => (params.has('seed') ? Number(params.get('seed')) : Math.floor(Math.random() * 1e6));
+
+function names(who) {
+  const me = who === 'me';
+  document.querySelector('[data-mode="mine"]').textContent = me ? 'Your map' : 'Its map';
+  $('thought').textContent = me ? 'Where you thought you were' : 'Where it thought it was';
+  $('facts').style.visibility = me ? '' : 'hidden'; // these numbers are the player's
+  $('was').textContent = me ? 'Where you were' : 'Where it was';
+}
 
 function press(group, value) {
   for (const b of $(group).children) b.setAttribute('aria-pressed', String(Object.values(b.dataset)[0] === value));
@@ -202,6 +229,7 @@ function frame(ms) {
       else if (game.state !== 'play') { home(); return; }
     }
   }
+  view.pace(dt);
   view.draw(game, Math.min(1, acc / R.DT), dt, ms / 1000, screen === 'play' ? input.drag : null);
   if (screen === 'play') { hud(); sound.update(game); }
 }
@@ -219,7 +247,7 @@ $('home').onclick = home;
 $('next').onclick = advance;
 $('again').onclick = () => start(run);
 $('mode').onclick = (e) => { const m = e.target.dataset.mode; if (m) { reveal.mode = m; press('mode', m); } };
-$('who').onclick = (e) => { const w = e.target.dataset.who; if (w) { reveal.who = w; press('who', w); } };
+$('who').onclick = (e) => { const w = e.target.dataset.who; if (w) { reveal.who = w; press('who', w); names(w); } };
 function setSound(on) {
   save.data.sound = on; save.write();
   sound.setOn(on);
@@ -233,7 +261,7 @@ window.addEventListener('keydown', (e) => {
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 window.addEventListener('blur', () => { if (!params.has('auto')) pause(); });
-window.addEventListener('resize', () => view.resize());
+window.addEventListener('resize', () => { view.resize(); aim(); });
 
 setSound(save.data.sound);
 home();
@@ -241,4 +269,4 @@ if (params.has('floor')) start({ kind: 'floor', index: Math.max(0, LEVELS.findIn
 else if (params.has('depth')) start({ kind: 'endless', seed: newSeed(), depth: Number(params.get('depth')) });
 else if (params.has('race')) start({ kind: 'race', seed: newSeed() });
 requestAnimationFrame(frame);
-window.lostRobot = { get game() { return game; }, get screen() { return screen; }, get run() { return run; } }; // for the browser tests
+window.lostRobot = { get game() { return game; }, get screen() { return screen; }, get run() { return run; }, view }; // for the browser tests

@@ -222,7 +222,7 @@ export class Explorer {
         const near = this._nearest(fl.cost, goal);
         if (near.d < 0.5) {
           this._setPath(trace(fl.from, near.c, g).concat([goal]));
-          this.options = []; this.choice = { goal: true, cost: fl.cost[near.c] };
+          this.options = []; this.choice = { door: true, cost: fl.cost[near.c] };
           return;
         }
       }
@@ -256,7 +256,7 @@ export class Explorer {
         const at = cellXY(g, edge), cost = fl.cost[pick];
         if (cost < 0.3) {
           const key = Math.round(at[0] * 2) + ',' + Math.round(at[1] * 2);
-          if (this.spun.has(key)) this._giveUp(at); else { this.spun.add(key); this.spin = 24; }
+          if (this.spun.has(key)) this._giveUp(at); else { this.spun.add(key); this.spin = 10; }
           this.path = [];
           return;
         }
@@ -270,7 +270,7 @@ export class Explorer {
     }
     this.ignored.fill(0); // nothing left: look at everything again
     this.spun.clear();
-    this.spin = 20;
+    this.spin = this.tick < 5 ? 0 : 10;
     this.path = [];
   }
 

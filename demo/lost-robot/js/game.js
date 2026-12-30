@@ -25,6 +25,8 @@ export class Agent {
     this.error = 0;
     this.worstError = 0;
     this.dock = 0;
+    this.still = 0;
+    this.plan = plan;
   }
 
   get pose() { return this.filter.pose; }
@@ -49,6 +51,10 @@ export class Agent {
     this.lamp += ((dark ? 0 : 1) - this.lamp) * (dark ? 0.5 : 0.25);
     const every = this.range < 1.9 ? 6 : this.range < 2.7 ? 3 : 1;
     this.scan = dark ? null : body.scan(R.BEAMS, every, this.range);
+    // Unsure, it draws nothing. Stand still long enough and it settles for its
+    // best guess and draws from there, right or wrong.
+    this.still = s < 0.05 && !dark ? this.still + R.DT : 0;
+    if (!this.plan) filter.cfg.mapMaxSpread = this.still > R.COMMIT_AFTER ? R.COMMIT_SPREAD : R.GAME_FILTER.mapMaxSpread;
     filter.step(vl, vr, R.DT, this.scan);
     if (this.ticks % 2 === 0) this.modes = filter.modes();
     const p = filter.pose, t = body.pose;
@@ -103,7 +109,7 @@ export class Game {
     this.events = [];
     this.bumps = 0;
     this.lostTime = 0;
-    this.lastBump = -9;
+    this.lastTouch = -9;
     this.wrongDoor = 0;
     this.feeling = starts.length > 1 ? 'lost' : 'sure';
     this.knock = null;
@@ -127,12 +133,11 @@ export class Game {
     }
     me.tick(cmd, this.dark);
 
-    const running = me.body.v > R.WALK + 0.15;
-    this.battery -= R.DT * (running ? R.RUN_DRAIN : 1);
-    if (me.body.bumped && this.time - this.lastBump > 0.7) {
-      this.lastBump = this.time; this.bumps++;
-      this.battery -= R.BUMP_COST;
-      this.emit('bump');
+    this.battery -= R.DT; // the battery is a clock; running is paid for in certainty
+    if (me.body.bumped) {
+      // Scraping along a wall is one knock, not many.
+      if (this.time - this.lastTouch > 0.8) { this.bumps++; this.battery -= R.BUMP_COST; this.emit('bump'); }
+      this.lastTouch = this.time;
     }
     this._feel();
     this._findThings();
@@ -161,7 +166,7 @@ export class Game {
     const { me, world, person } = this;
     const [x, y, th] = me.body.pose;
     for (const w of this.wet) {
-      if (!w.belief && !this.dark && world.sees(x, y, w.at[0], w.at[1], me.range)) w.belief = me.believe(w.at[0], w.at[1]);
+      if ((!w.belief || this.feeling === 'sure') && !this.dark && world.sees(x, y, w.at[0], w.at[1], me.range)) w.belief = me.believe(w.at[0], w.at[1]);
     }
     if (!person) return;
     if (person.found) {

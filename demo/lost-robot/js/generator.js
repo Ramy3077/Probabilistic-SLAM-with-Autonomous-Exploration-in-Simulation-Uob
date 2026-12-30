@@ -94,6 +94,6 @@ function draft(seed, depth) {
   };
   const { walk } = checkFloor(floor);
   // Exploring costs more than the shortest route; the margin tightens with depth.
-  floor.battery = Math.round(walk * Math.max(1.9, 3.1 - 0.12 * depth) + 18);
+  floor.battery = Math.round(walk * Math.max(2.1, 3.4 - 0.12 * depth) + 18);
   return floor;
 }

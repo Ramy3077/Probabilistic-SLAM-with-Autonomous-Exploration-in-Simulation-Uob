@@ -57,6 +57,7 @@ export function parseMap(rows) {
         for (let i = -q; i <= q; i++) for (let j = -q; j <= q; j++) {
           if (ch === '#' || i * i + j * j <= q * q) occ[(cy + i) * width + cx + j] = 1;
         }
+        fill(cx, at(r), at(c + 1), cy); // no pocket behind it
       } else if (ch !== ' ' && ch !== '.') throw new Error(`unknown map symbol "${ch}"`);
     }
   }
@@ -143,7 +144,24 @@ export class World {
         }
       }
     }
-    return { at: ([x, y]) => { const c = cost[Math.floor(y / RES) * W + Math.floor(x / RES)]; return c < 0 ? Infinity : (c / 5) * RES; } };
+    const cell = ([x, y]) => Math.floor(y / RES) * W + Math.floor(x / RES);
+    // Points along the shortest way from p back to `from`.
+    const path = (p) => {
+      const out = [];
+      let c = cell(p);
+      while (cost[c] > 0) {
+        out.push([((c % W) + 0.5) * RES, (((c / W) | 0) + 0.5) * RES]);
+        let next = c;
+        for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+          const n = c + a * W + b;
+          if (cost[n] >= 0 && cost[n] < cost[next]) next = n;
+        }
+        if (next === c) break;
+        c = next;
+      }
+      return out;
+    };
+    return { path, at: ([x, y]) => { const c = cost[Math.floor(y / RES) * W + Math.floor(x / RES)]; return c < 0 ? Infinity : (c / 5) * RES; } };
   }
 }
 
