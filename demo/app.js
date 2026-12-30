@@ -447,7 +447,11 @@ $("world").addEventListener("click", (e) => {
   reset();
   setRunning(true);
 });
-$("closure").addEventListener("change", () => ready && reset());
+$("closure").addEventListener("change", () => {
+  if (!ready) return;
+  reset();
+  setRunning(true);
+});
 $("tour").onclick = () => {
   world = "loop";
   $("closure").checked = true;
