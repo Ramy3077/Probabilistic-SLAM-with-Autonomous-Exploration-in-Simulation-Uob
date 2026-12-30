@@ -78,7 +78,7 @@ Also from the 2D simulator, not Webots. 12 seeds (0 to 11) per row, 40 particles
 
 - **What got worse:** 6 of 120 runs lost more than 2 cm of trajectory accuracy or 0.02 of wall F1. The largest losses were 0.04 m and 0.11. All six were runs where the filter was already within 0.2 m, so there was little to gain.
 - **What it could not rescue:** the large spreads in the hard rows are runs where the filter lost its heading completely (up to 23 m off). Closure recovered one of five.
-- **Where the gain comes from:** the pose graph also leans on the wheels where the scan gives no hold. With the loop edges removed, the same graph scores 0.23 ± 0.18 m on the standard office ring and 0.22 ± 0.14 m on the figure of eight. The loops add consistency there, and most of the accuracy once odometry is poor.
+- **Where the gain comes from:** mostly not from the loops themselves. The pose graph also leans on the wheels where the scan gives no hold, and that re-weighting alone gives most of the improvement. Median trajectory error for closure off, the same graph with its loop edges removed, and the full method: office ring 1.75, 0.16, 0.21 m (hard: 1.59, 0.75, 0.48 m); figure of eight 0.76, 0.22, 0.12 m (hard: 0.80, 0.51, 0.33 m). The loops help further in three of those four rows, and they are what triggers the correction.
 - **Live estimate:** closure fixes the past only when a loop closes. Error at the time the robot was there barely changes (office ring 1.77 to 1.69 m).
 - **Cost:** 0.3 to 2.5 ms per step on average, on top of 6 to 11 ms. The longest single correction took 0.44 s.
 
