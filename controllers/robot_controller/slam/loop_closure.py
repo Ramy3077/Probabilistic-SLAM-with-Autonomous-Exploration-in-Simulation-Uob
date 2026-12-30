@@ -327,6 +327,9 @@ class LoopCloser:
         self.pending: List[_Match] = []
         self.stats: Counter = Counter()
         self.verify_log: List[dict] = []
+        self.corrections: List[float] = []      # largest keyframe move of each correction
+        self.kf_step: List[int] = []            # update() call that made each keyframe
+        self.calls = 0
         self.driven = 0.0
         self._odom = np.zeros(3)                # dead reckoning since the last keyframe
         self._last_pose: Optional[np.ndarray] = None
@@ -349,6 +352,7 @@ class LoopCloser:
         """Call after every ParticleFilterSLAM.step with the pose it returned
         and the wheel speeds that went into that step."""
         pose = np.asarray(pose, dtype=float)
+        self.calls += 1
         self._odom = compute_motion_odometry(self._odom, control, dt)
         if self._last_pose is not None:
             self.driven += math.hypot(*(pose[:2] - self._last_pose[:2]))
@@ -367,6 +371,7 @@ class LoopCloser:
             self.poses.append(pose)
             self.clouds.append(pts)
             self.path.append(self.driven)
+            self.kf_step.append(self.calls - 1)
         k = len(self.poses) - 1
         self.scan_kf.append(k)
         self.scan_rel.append(between(self.poses[k], pose))
@@ -537,6 +542,7 @@ class LoopCloser:
         if shift.max() < cfg.min_correction and turn.max() < cfg.min_correction_angle:
             return None     # confirms the map; nothing worth rebuilding
         self.stats["corrected"] += 1
+        self.corrections.append(float(shift.max()))
         self.poses = [p for p in new]
         T = compose(new[-1], inverse(old[-1]))
         particles = self.slam.particles.particles

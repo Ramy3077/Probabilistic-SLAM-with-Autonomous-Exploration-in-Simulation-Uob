@@ -80,8 +80,92 @@ def demo_loop():
     return spec, route
 
 
-DEV = {"dev_lanes": dev_lanes, "dev_ring": dev_ring, "dev_corridor": dev_corridor}
-WORLDS = {**DEV, "demo_loop": demo_loop}
+DEV = {"dev_lanes": dev_lanes, "dev_ring": dev_ring, "dev_corridor": dev_corridor, "demo_loop": demo_loop}
+
+
+# ---- evaluation worlds, written after the settings were frozen ----
+
+def eval_office():
+    """22 x 14 m ring corridor with rooms off it, driven one lap and a bit."""
+    core = (1.8, 1.8, 20.2, 12.0)
+    holes = [(2.0, 3.0, 6.0, 7.0), (1.8, 4.5, 2.0, 5.5), (9.0, 2.0, 13.0, 5.5), (10.5, 1.8, 11.6, 2.0),
+             (16.0, 6.0, 20.0, 10.0), (20.0, 7.5, 20.2, 8.6), (7.0, 8.5, 12.0, 11.8), (8.0, 11.8, 9.2, 12.0)]
+    blocks = [core, (15.0, 0.0, 15.5, 0.35), (21.6, 4.0, 22.0, 4.6)]
+    route = [(0.95, 0.95), (21.1, 0.95), (21.1, 13.0), (0.95, 13.0), (0.95, 0.95), (12.0, 0.95)]
+    return build("eval_office", 22, 14, blocks, (0.95, 0.95, 0.0), holes), route
+
+
+def eval_figure8():
+    """Two loops sharing a middle corridor; the first closes long before the second."""
+    blocks = [(2.0, 2.0, 7.5, 9.0), (9.5, 2.0, 16.0, 9.0), (4.0, 0.0, 4.4, 0.4), (17.6, 6.0, 18.0, 6.6), (12.0, 10.6, 12.7, 11.0)]
+    holes = [(2.0, 4.0, 3.2, 5.2), (13.5, 8.0, 15.0, 9.0)]
+    route = [(1.0, 1.0), (8.5, 1.0), (8.5, 10.0), (1.0, 10.0), (1.0, 1.0), (17.0, 1.0), (17.0, 10.0),
+             (8.5, 10.0), (8.5, 3.0)]
+    return build("eval_figure8", 18, 11, blocks, (1.0, 1.0, 0.0), holes), route
+
+
+def eval_maze():
+    """The walls of webots_worlds/Maze.wbt: cluttered, so the filter has plenty to hold on to."""
+    spec = json.loads((MAPS.parent.parent / "scripts" / "maze.json").read_text())
+    return spec, plan(spec, [spec["start"][:2], (-4.1, -0.9), (-1.0, -1.8), (0.3, 0.5), (1.9, -2.0),
+                       spec["start"][:2]], clearance=0.36)
+
+
+def eval_lanes():
+    """Five identical lanes 1.8 m apart, never revisited: closure must not fire."""
+    blocks = []
+    for k in range(1, 5):
+        y = 1.8 * k
+        blocks.append((0.0, y - 0.1, 14.0, y + 0.1) if k % 2 else (2.0, y - 0.1, 16.0, y + 0.1))
+    for k in range(5):
+        blocks += [(6.0, 1.8 * k + 0.1, 6.3, 1.8 * k + 0.35), (10.5, 1.8 * k + 1.45, 10.9, 1.8 * k + 1.7)]
+    route = []
+    for k in range(5):
+        y = 1.8 * k + 0.9
+        route += [(1.0, y), (15.0, y)] if k % 2 == 0 else [(15.0, y), (1.0, y)]
+    return build("eval_lanes", 16, 9, blocks, (1.0, 0.9, 0.0)), route
+
+
+def plan(spec, stops, clearance=0.32):
+    """Shortest 4-connected route through the stops on the real map, thinned to waypoints."""
+    from collections import deque
+
+    occ = np.array([[c == "1" for c in r] for r in spec["rows"]])
+    r = int(round(clearance / RES))
+    pad = np.pad(occ, r, constant_values=True)
+    blocked = np.zeros_like(occ)
+    for di in range(-r, r + 1):
+        for dj in range(-r, r + 1):
+            if di * di + dj * dj <= r * r:
+                blocked |= pad[r + di:r + di + occ.shape[0], r + dj:r + dj + occ.shape[1]]
+    free = np.argwhere(~blocked)
+
+    def cell(p):    # nearest drivable cell
+        ij = ((p[1] - spec["origin_y"]) / RES, (p[0] - spec["origin_x"]) / RES)
+        return tuple(int(v) for v in free[np.argmin(((free - ij) ** 2).sum(axis=1))])
+
+    out = [tuple(stops[0])]
+    for a, b in zip(stops, stops[1:]):
+        a, b = cell(a), cell(b)
+        prev, queue = {b: None}, deque([b])
+        while queue and a not in prev:
+            i, j = queue.popleft()
+            for n in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)):
+                if n not in prev and not blocked[n]:
+                    prev[n] = (i, j)
+                    queue.append(n)
+        if a not in prev:
+            raise ValueError(f"no route between {a} and {b}")
+        path, c = [], a
+        while c is not None:
+            path.append(c)
+            c = prev[c]
+        out += [(spec["origin_x"] + (j + 0.5) * RES, spec["origin_y"] + (i + 0.5) * RES) for i, j in path[8::8] + [b]]
+    return out
+
+
+EVAL = {"eval_office": eval_office, "eval_figure8": eval_figure8, "eval_maze": eval_maze, "eval_lanes": eval_lanes}
+WORLDS = {**DEV, **EVAL}
 
 
 def get(name):

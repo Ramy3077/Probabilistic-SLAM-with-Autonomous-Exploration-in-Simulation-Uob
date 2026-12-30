@@ -80,31 +80,54 @@ def wall_f1(world, seen, grid, tol=0.10):
     return float(2 * precision * recall / max(1e-9, precision + recall))
 
 
+def closer_report(closer, truth):
+    """Score a LoopCloser against the true pose of every step.
+
+    A closure is false when its relative pose is more than 0.5 m or 10 degrees
+    from the true relative pose of the two keyframes it joins."""
+    kf, kf_step = np.array(closer.poses), np.array(closer.kf_step)
+    owner = np.clip(np.searchsorted(kf_step, np.arange(len(truth)), side="right") - 1, 0, len(kf) - 1)
+
+    def rmse(p):    # keyframe error, weighted by how long the robot was at each
+        e = np.hypot(*(np.asarray(p)[:, :2] - truth[kf_step, :2]).T)
+        return float(np.sqrt((e[owner] ** 2).mean()))
+
+    # Ablation: the same graph with its loop edges removed.
+    chain = [truth[0]]
+    for edge in closer.chain:
+        chain.append(compose(chain[-1], edge.z))
+    false = 0
+    for edge in closer.loops:
+        d = between(between(truth[kf_step[edge.i]], truth[kf_step[edge.j]]), edge.z)
+        false += math.hypot(d[0], d[1]) > 0.5 or abs(d[2]) > math.radians(10)
+    return dict(traj_rmse_m=rmse(kf), no_loops_rmse_m=rmse(chain), false_closures=false,
+                closures=len(closer.loops), corrections=closer.stats["corrected"],
+                rolled_back=closer.stats["rolled_back"], match_tries=closer.stats["tried"],
+                max_correction_m=max([0.0] + closer.corrections))
+
+
 def replay(world, log, seed, closure, particles=40, config=None, seen=None, trace=None, motion=sample_motion_diffdrive):
     spec = GridSpec(world.res, world.width, world.height, world.origin_x, world.origin_y, 0.85, -0.4)
     slam = ParticleFilterSLAM(OccupancyGrid(spec), world.start.copy(), motion,
                               FastSLAMConfig(num_particles=particles), np.random.default_rng(seed + 10**6))
     closer = LoopCloser(slam, config) if closure else None
-    live, event_ms, update_ms, max_shift, kf_step = [], [], [], 0.0, []
-    t0 = time.perf_counter()
+    live, event_ms, update_ms = [], [], []
+    t0 = time.process_time()
     for n, (odom, (ranges, amin, ainc), _) in enumerate(log):
         scan = LaserScan(ranges, amin, ainc, 0.1, LIDAR_MAX_RANGE)
         pose = slam.step(odom, DT, scan)
         if closer:
-            t1 = time.perf_counter()
+            t1 = time.process_time()
             ev = closer.update(pose, scan, odom, DT)
-            ms = (time.perf_counter() - t1) * 1e3
+            ms = (time.process_time() - t1) * 1e3
             update_ms.append(ms)
-            if len(closer.poses) > len(kf_step):
-                kf_step.append(n)
             if ev:
                 pose = ev.pose
                 event_ms.append(ms)
-                max_shift = max(max_shift, ev.max_correction)
                 if trace:
                     trace(n, ev)
         live.append(np.array(pose))
-    wall = time.perf_counter() - t0
+    wall = time.process_time() - t0
     truth = np.array([p for *_, p in log])
     live = np.array(live)
     err = np.hypot(*(live[:, :2] - truth[:, :2]).T)
@@ -117,25 +140,7 @@ def replay(world, log, seed, closure, particles=40, config=None, seen=None, trac
                max_correction_m=0.0, worst_update_ms=0.0)
     out["no_loops_rmse_m"] = float("nan")
     if closer:
-        kf = np.array(closer.poses)
-        steps = np.arange(len(log))
-        owner = np.clip(np.searchsorted(kf_step, steps, side="right") - 1, 0, len(kf) - 1)
-        # keyframe error, weighted by how long the robot was at each keyframe
-        e = np.hypot(*(kf[:, :2] - truth[kf_step, :2]).T)
-        out["traj_rmse_m"] = float(np.sqrt((e[owner] ** 2).mean()))
-        # Ablation: the same graph with its loop edges removed.
-        x = [truth[0]]
-        for edge in closer.chain:
-            x.append(compose(x[-1], edge.z))
-        e = np.hypot(*(np.array(x)[:, :2] - truth[kf_step, :2]).T)
-        out["no_loops_rmse_m"] = float(np.sqrt((e[owner] ** 2).mean()))
-        for edge in closer.loops:
-            true_rel = between(truth[kf_step[edge.i]], truth[kf_step[edge.j]])
-            d = between(true_rel, edge.z)
-            if math.hypot(d[0], d[1]) > 0.5 or abs(d[2]) > math.radians(10):
-                out["false_closures"] += 1
-        out.update(closures=len(closer.loops), corrections=closer.stats["corrected"],
-                   rolled_back=closer.stats["rolled_back"], match_tries=closer.stats["tried"],
-                   max_correction_m=max_shift, worst_update_ms=max(update_ms))
+        out.update(closer_report(closer, truth))
+        out["worst_update_ms"] = max(update_ms)
     out["wall_f1"] = wall_f1(world, visible_walls(world, log) if seen is None else seen, slam.grid)
     return out, slam, closer
