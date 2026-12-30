@@ -114,6 +114,23 @@ await Promise.all([
     check('the race ends and shows both maps', true, await t.page.textContent('#endTitle'));
     await t.done();
   })(),
+  // Haste cannot be won at a walk: a newcomer has to be told how to run.
+  ...[false, true].map(async (phone) => {
+    const t = await open(phone ? 'hint-touch' : 'hint-keys', '?floor=haste&seed=1', { phone });
+    await t.page.waitForTimeout(3500);
+    const said = await t.page.textContent('#whisper');
+    check(`Haste says how to run, ${phone ? 'touch' : 'keys'}`, (phone ? /drag further/i : /shift/i).test(said), said);
+    await t.done();
+  }),
+  (async () => {
+    const t = await open('race-wall', '?race&seed=5');
+    await t.page.keyboard.down('ArrowDown');
+    await t.until(() => lostRobot.game.bumps > 0);
+    await t.page.waitForTimeout(200);
+    const said = await t.page.textContent('#whisper');
+    check('a race, which shows no battery, does not talk about one', !/battery/i.test(said), said);
+    await t.done();
+  })(),
   (async () => {
     const t = await open('calm', '?floor=twins&seed=2', { calm: true });
     await t.page.waitForTimeout(2000); await t.shot('three-rooms');

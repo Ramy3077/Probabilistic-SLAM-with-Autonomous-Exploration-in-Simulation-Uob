@@ -78,7 +78,7 @@ The solvability tests use a test player that knows the route and steers by the w
 ## Limits
 
 - That player is not a person. It shows a floor *can* be won, not that it is fun or fair the first time.
-- The filter can be certain and wrong. That is honest, and sometimes it will feel unfair.
+- The filter can be certain and wrong. That is honest, and sometimes it will feel unfair. In Three doors, leaning on a wall without leaving the room used to settle it on a random room within seconds. Wheels now stall against a wall, which leaves 0 wrong rooms in 24 after four seconds and 3 in 24 after eight.
 - One shared map and no loop closure, as in the project: on long floors the map bends and stays bent.
 - Frame times were measured only in headless Chromium without a graphics card. The game lowers its resolution when frames stay slow, but it has not been run on a real phone or laptop.
 - The sound was written without being heard. It runs without errors; whether it is good needs ears.

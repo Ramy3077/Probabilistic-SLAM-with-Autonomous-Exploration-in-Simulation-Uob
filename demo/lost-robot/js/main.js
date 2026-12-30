@@ -112,18 +112,22 @@ function tips() {
     if (game.time > 3.5 && moved < 0.3) say(matchMedia('(pointer: coarse)').matches ? 'Drag anywhere to move.' : 'Arrow keys, or drag, to move.', 6, 'move');
     if (moved > 2.2) say('Stand still, and the light opens up.', 5, 'still');
   }
+  // Haste cannot be won at a walk, so it has to say how to run.
+  if (run.kind === 'floor' && run.index === 1 && game.time > 2.5 && Math.abs(game.me.body.v) < R.WALK * 1.2) {
+    say(matchMedia('(pointer: coarse)').matches ? 'Drag further to run.' : 'Hold Shift, or drag further, to run.', 6, 'run');
+  }
   if (game.nearDoor && game.me.exitSeen && !game.needsPerson && game.inside < R.RING_SHARE) say('Get all of you inside the ring.', 4, 'ring');
 }
 
 function hear(e) {
   sound.event(e);
   if (e.type === 'exitSeen' && !game.returning) say(game.needsPerson ? 'A door. Not without them.' : 'That is the door.', 3.5);
-  if (e.type === 'feel' && e.to === 'lost') say(game.me.modes.length > 1 ? 'You could be any of these.' : 'You are not sure any more. Stop and look.', 4, 'lost');
+  if (e.type === 'feel' && e.to === 'lost' && !game.dark) say(game.me.modes.length > 1 ? 'You could be any of these.' : 'You are not sure any more. Stop and look.', 4, 'lost');
   if (e.type === 'feel' && e.to === 'sure' && whisperKey === 'lost') whisperUntil = 0;
   if (e.type === 'found') say(game.returning ? 'They follow you. Take them back.' : 'They follow you. Find the door.', 4.5);
   if (e.type === 'wrongDoor') say('The door should be here.', 4);
   if (e.type === 'lampOff') say('Dark. The wheels are all you have.', 3);
-  if (e.type === 'bump') say('Walls cost battery.', 2.5);
+  if (e.type === 'bump' && !game.rival) say('Walls cost battery.', 2.5);
   if (e.type === 'won' || e.type === 'lost') finish();
 }
 
