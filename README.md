@@ -59,6 +59,53 @@ python scripts/bench_demo.py
 
 Per-run results are in `results/bench_demo_runs.csv` and the table above is `results/bench_demo_summary.csv`.
 
+### Loop closure, off against on
+
+Also from the 2D simulator, not Webots. 12 seeds (0 to 11) per row, 40 particles. In the first four worlds the robot drives a fixed route and both arms replay the same recorded sensor data; in Rooms it explores on its own. Trajectory error is over the whole path as known at the end of the run. Wall F1 compares mapped walls with real ones within 10 cm (1 is perfect). "Hard" doubles the simulator's noise and wheel calibration error (2% instead of 1%; Rooms has no calibration error).
+
+| World | Noise | Trajectory RMSE (m), off | on | Wall F1, off | on | Closures (false) | Worse runs |
+|---|---|---|---|---|---|---|---|
+| Office ring, 74 m drive | standard | 1.77 ± 0.11 | 0.22 ± 0.04 | 0.34 ± 0.04 | 0.78 ± 0.12 | 162 (0) | 0 of 12 |
+| Office ring | hard | 3.62 ± 6.28 | 2.69 ± 6.60 | 0.33 ± 0.08 | 0.47 ± 0.16 | 115 (0) | 0 of 12 |
+| Figure of eight, 72 m | standard | 0.74 ± 0.26 | 0.14 ± 0.05 | 0.29 ± 0.11 | 0.85 ± 0.12 | 438 (0) | 0 of 12 |
+| Figure of eight | hard | 2.73 ± 4.68 | 1.62 ± 4.32 | 0.36 ± 0.11 | 0.56 ± 0.15 | 340 (0) | 0 of 12 |
+| `Maze.wbt` walls, 25 m | standard | 0.03 ± 0.03 | 0.02 ± 0.03 | 0.96 ± 0.04 | 0.97 ± 0.04 | 188 (0) | 0 of 12 |
+| `Maze.wbt` walls | hard | 0.21 ± 0.23 | 0.16 ± 0.15 | 0.79 ± 0.20 | 0.82 ± 0.16 | 190 (0) | 4 of 12 |
+| Identical lanes, never revisited | standard | 0.50 ± 0.12 | 0.50 ± 0.12 | 0.77 ± 0.17 | 0.77 ± 0.17 | 0 (0) | 0 of 12 |
+| Identical lanes | hard | 1.03 ± 1.15 | 1.02 ± 1.13 | 0.48 ± 0.19 | 0.48 ± 0.19 | 0 (0) | 0 of 12 |
+| Rooms, exploring | standard | 0.05 ± 0.02 | 0.05 ± 0.01 | 0.98 ± 0.03 | 1.00 ± 0.01 | 276 (0) | 1 of 12 |
+| Rooms, exploring | hard | 0.08 ± 0.03 | 0.07 ± 0.02 | 0.95 ± 0.06 | 0.98 ± 0.03 | 446 (0) | 1 of 12 |
+
+- **What got worse:** 6 of 120 runs lost more than 2 cm of trajectory accuracy or 0.02 of wall F1. The largest losses were 0.04 m and 0.11. All six were runs where the filter was already within 0.2 m, so there was little to gain.
+- **What it could not rescue:** the large spreads in the hard rows are runs where the filter lost its heading completely (up to 23 m off). Closure recovered one of five.
+- **Where the gain comes from:** the pose graph also leans on the wheels where the scan gives no hold. With the loop edges removed, the same graph scores 0.23 ± 0.18 m on the standard office ring and 0.22 ± 0.14 m on the figure of eight. The loops add consistency there, and most of the accuracy once odometry is poor.
+- **Live estimate:** closure fixes the past only when a loop closes. Error at the time the robot was there barely changes (office ring 1.77 to 1.69 m).
+- **Cost:** 0.3 to 2.5 ms per step on average, on top of 6 to 11 ms. The longest single correction took 0.44 s.
+
+Reproduce (about 20 minutes on 4 cores):
+
+```bash
+python scripts/bench_closure.py
+```
+
+Per-run results are in `results/bench_closure_runs.csv`. Settings were frozen before the evaluation worlds were written; [docs/LOOP_CLOSURE.md](docs/LOOP_CLOSURE.md) has the method.
+
+### Stall guard, off against on
+
+The same 90 runs as the first table, with `slam/stall_guard.py` on: runs ending more than 0.5 m off fell from 5 to 1, and the worst final error from 9.17 m to 0.50 m. In 60 forced stalls (34 s of pushing against a wall, new poses and seeds) the mean final error fell from 0.45 ± 1.06 m to 0.07 ± 0.12 m. It wrongly flagged 28 of 194,742 ticks of ordinary driving. Reproduce with `python scripts/bench_demo.py --stall-guard --out results/stall_guard` and `python scripts/bench_stall.py`.
+
+## Loop closure
+
+![The browser demo before and after a loop closes: the map was 2.5 m short and moves into place](docs/loop_closure.png)
+
+*Left: the map as the robot comes back round, 2.45 m off. Right: the same run after the correction, 0.03 m off. Green is the true path, orange the estimate, pink the closure edges, red the real walls.*
+
+`slam/loop_closure.py` watches the filter without changing it. It matches the last few keyframes against old ones, waits until several matches ask for the same correction, optimises a pose graph, and rebuilds the shared map from the corrected poses. A hypothesis is thrown away if the match is ambiguous, if it needs more drift than the odometry makes believable, or if it would put walls where the robot has seen free space.
+
+In the demo, pick **Show a loop closing**, or switch the Loop closure box off to see the same corridor without it. In that world the robot follows the wall instead of exploring. The demo also runs with the stall guard on.
+
+Both modules are optional and off by default, so the first results table still describes the plain filter.
+
 ## Design decisions and trade-offs
 
 - **One shared map instead of a map per particle.** Full FastSLAM gives each particle its own map, so a particle that guessed the pose wrong also carries its own wrong map and can be dropped with it. Here the particles only estimate the pose, and the best one writes into a single grid (`slam/fastslam.py`). Memory and map updates stay constant as the particle count grows, which matters in Python and in the browser. Cost: a wrong pose written into the map is only cleared slowly by later scans, and there is no loop closure. Measured against per-particle maps on 60 s runs, accuracy was the same and per-particle maps cost about 25 times the time per step; see the investigation report.
@@ -69,8 +116,10 @@ Per-run results are in `results/bench_demo_runs.csv` and the table above is `res
 
 ## Known limitations
 
-- A long stall against a wall, with the wheels still turning, can still pull the estimate off and leave a smeared wall in the shared map.
-- No loop closure, so error builds up over long runs.
+- A long stall against a wall at a shallow angle (17 degrees in the benchmark) is not caught by the stall guard and can still pull the estimate off by up to 0.9 m. Steeper stalls are caught; with the guard off, any long stall can do this.
+- Error still builds up until the robot returns to a place it has seen. Loop closure then corrects it, but cannot recover a run where the filter has lost its heading.
+- Loop closure and the stall guard are not connected to the Webots controller yet, and neither has been run in Webots.
+- In plain corridors longer than the 4 m LiDAR range the filter falls behind the wheels. This is the main source of the drift above.
 - The benchmark numbers come from the 2D demo simulator, not Webots. The Webots worlds have not been re-run since the accuracy fixes.
 - The motion model's noise parameters are set by hand, not calibrated on the Webots robot.
 

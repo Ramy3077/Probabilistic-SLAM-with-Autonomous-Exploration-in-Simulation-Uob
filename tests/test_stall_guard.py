@@ -49,6 +49,20 @@ def test_no_opinion_without_a_wall_in_the_direction_of_travel():
     assert not any(guard.update((0.5, 0.5), runner.DT, scan) for _ in range(20))
 
 
+def test_noisy_corridor_drive_raises_no_alarm():
+    """Regression: normals from adjacent beams made side walls look like
+    evidence, and 12% of ordinary corridor ticks were flagged as stalled."""
+    n = 180
+    a = -math.pi + np.arange(n) * 2 * math.pi / n
+    rng = np.random.default_rng(3)
+    side = np.where(np.abs(np.sin(a)) > 0.27, 1.0 / np.maximum(np.abs(np.sin(a)), 1e-3), np.inf)
+    guard = StallGuard(sample_motion_diffdrive)
+    flags = [guard.update((0.5, 0.5), runner.DT,
+                          LaserScan(side + rng.normal(0, 0.02, n), -math.pi, 2 * math.pi / n, 0.1, 4.0))
+             for _ in range(300)]
+    assert sum(flags) <= 1
+
+
 def test_long_push_against_a_wall_keeps_the_estimate():
     """Without the guard this seed ends more than 1 m off (the README's old known limitation)."""
     def final_error(use_guard):

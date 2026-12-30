@@ -68,7 +68,7 @@ function reset({ particles, noise, world, closure, id }) {
   py.globals.set("NOISE", noise);
   py.globals.set("WORLD", WORLDS.indexOf(world));
   py.globals.set("CLOSURE", closure);
-  demo = py.runPython("runner.Demo(MAPS[WORLD], num_particles=N_PARTICLES, noise=NOISE, loop_closure=CLOSURE)");
+  demo = py.runPython("runner.Demo(MAPS[WORLD], num_particles=N_PARTICLES, noise=NOISE, loop_closure=CLOSURE, stall_guard=True)");
   run = id;
   holdUntil = 0;
   budget = 0;

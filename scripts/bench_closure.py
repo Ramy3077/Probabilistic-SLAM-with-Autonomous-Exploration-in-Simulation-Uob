@@ -9,7 +9,7 @@ Runs seeds 0..N-1; the settings were chosen on other worlds and seeds >= 1000.
     results/bench_closure_summary.csv   mean and sample sd per world and arm
 
 Usage:
-    python scripts/bench_closure.py            # 12 seeds, about 15 minutes on 4 cores
+    python scripts/bench_closure.py            # 12 seeds, about 20 minutes on 4 cores
     python scripts/bench_closure.py --seeds 2 --worlds eval_maze
 """
 from __future__ import annotations
@@ -61,7 +61,8 @@ def run_rooms(condition, seed):
         row = dict(world="rooms", condition=condition, seed=seed, closure=closure, steps=demo.step_count,
                    live_rmse_m=live, final_err_m=float(e[-1]), ms_per_step=ms, traj_rmse_m=live,
                    closures=0, false_closures=0, corrections=0, rolled_back=0, match_tries=0,
-                   max_correction_m=0.0, worst_update_ms=0.0, no_loops_rmse_m=float("nan"),
+                   max_correction_m=0.0, worst_update_ms=float("nan"),  # not timed separately here
+                   no_loops_rmse_m=float("nan"),
                    wall_f1=cr.wall_f1(demo.world, cr.visible_walls(demo.world, log), demo.grid))
         if demo.closer:
             row.update(cr.closer_report(demo.closer, truth))
@@ -86,7 +87,8 @@ def summarise(rows):
             for m in ("closures", "false_closures", "corrections", "rolled_back"):
                 s[m] = sum(r[m] for r in rs)
             s["runs_corrected"] = sum(r["corrections"] > 0 for r in rs)
-            s["worst_update_ms"] = round(max(r["worst_update_ms"] for r in rs))
+            worst = max(r["worst_update_ms"] for r in rs)
+            s["worst_update_ms"] = round(worst) if worst == worst else worst
             off = {r["seed"]: r for r in rows if (r["world"], r["condition"], r["closure"]) == (world, cond, False)}
             s["runs_worse_traj"] = sum(r["traj_rmse_m"] > off[r["seed"]]["traj_rmse_m"] + 0.02 for r in rs)
             s["runs_worse_map"] = sum(r["wall_f1"] < off[r["seed"]]["wall_f1"] - 0.02 for r in rs)

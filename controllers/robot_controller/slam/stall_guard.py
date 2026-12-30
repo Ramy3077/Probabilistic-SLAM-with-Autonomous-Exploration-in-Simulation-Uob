@@ -70,11 +70,17 @@ class StallGuard:
             return None
         u = odom[:2] / d
         n = len(old)
-        # wall normal at each old hit, from its two neighbours
-        t = np.roll(old, -1, axis=0) - np.roll(old, 1, axis=0)
+        # Wall normal at each old hit, from beams 3 to either side. Adjacent
+        # beams are only 3 cm apart on a near wall, so range noise tilts their
+        # normals enough to make a side wall look like evidence about travel.
+        m = 3
+        left, right = np.roll(old, m, axis=0), np.roll(old, -m, axis=0)
+        t = right - left
         ln = np.hypot(t[:, 0], t[:, 1])
-        flat = old_ok & np.roll(old_ok, 1) & np.roll(old_ok, -1) & (ln > 1e-3) & (ln < 0.6)
         normal = np.column_stack([-t[:, 1], t[:, 0]]) / np.maximum(ln, 1e-3)[:, None]
+        bow = np.abs(np.einsum("ij,ij->i", normal, old - left))     # 0 on a straight wall
+        flat = (old_ok & np.roll(old_ok, m) & np.roll(old_ok, -m)
+                & (ln > 0.1) & (ln < 1.5) & (bow < 0.05))
         # new hits turned into the old heading, paired by bearing
         c, s = math.cos(odom[2]), math.sin(odom[2])
         turned = new @ np.array([[c, s], [-s, c]])
@@ -82,6 +88,7 @@ class StallGuard:
         gap = np.einsum("ij,ij->i", normal[k], old[k] - turned)     # distance to the old wall line
         use = new_ok & flat[k] & (np.abs(gap) < d + 0.08)
         along = normal[k] @ u
+        use &= np.abs(along) > 0.5      # walls seen edge-on say nothing about travel
         hold = float((along[use] ** 2).sum())
         if hold < self.min_hold:
             return None

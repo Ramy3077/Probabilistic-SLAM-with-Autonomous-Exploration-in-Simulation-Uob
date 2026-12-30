@@ -5,7 +5,10 @@ wheels turning, then reverses out for 6 s. The poses and seeds were not used
 while writing slam/stall_guard.py. A second table counts false alarms: ticks
 flagged as stalled on the ordinary drives of scripts/bench_closure.py.
 
-    python scripts/bench_stall.py       # about 3 minutes on 4 cores
+Seeds start at 100: a first version was evaluated on 0-11, raised false alarms
+on 12% of driving ticks, and was fixed on the dev worlds, so those are spent.
+
+    python scripts/bench_stall.py       # about 4 minutes on 4 cores
 """
 from __future__ import annotations
 
@@ -55,8 +58,8 @@ def stall(a):
 
 
 def false_alarms(a):
-    world_name, seed = a
-    _, log = cr.record(world_name, seed)
+    world_name, noise, seed = a
+    _, log = cr.record(world_name, seed, noise)
     guard = StallGuard(cr.sample_motion_diffdrive)
     wrong = 0
     truth = np.array([p for *_, p in log])
@@ -64,7 +67,7 @@ def false_alarms(a):
         flagged = guard.update(odom, cr.DT, cr.LaserScan(*scan, 0.1, cr.LIDAR_MAX_RANGE))
         moved = np.hypot(*(truth[k, :2] - truth[max(0, k - guard.window), :2]))
         wrong += bool(flagged and moved > guard.min_travel)
-    return dict(world=world_name, seed=seed, ticks=len(log), false_alarms=wrong)
+    return dict(world=world_name, noise=noise, seed=seed, ticks=len(log), false_alarms=wrong)
 
 
 def main():
@@ -72,9 +75,10 @@ def main():
     ap.add_argument("--seeds", type=int, default=12)
     ap.add_argument("--jobs", type=int, default=cr.os.cpu_count())
     a = ap.parse_args()
+    seeds = range(100, 100 + a.seeds)
     with ProcessPoolExecutor(a.jobs) as pool:
-        rows = list(pool.map(stall, [(s, k, g) for s in STARTS for k in range(a.seeds) for g in (False, True)]))
-        alarms = list(pool.map(false_alarms, [(w, k) for w in closure_worlds.EVAL for k in range(a.seeds)]))
+        rows = list(pool.map(stall, [(s, k, g) for s in STARTS for k in seeds for g in (False, True)]))
+        alarms = list(pool.map(false_alarms, [(w, n, k) for w in closure_worlds.EVAL for n in (1.0, 2.0) for k in seeds]))
     write_csv(cr.ROOT / "results" / "bench_stall_runs.csv", rows)
     write_csv(cr.ROOT / "results" / "bench_stall_false_alarms.csv", alarms)
     print("| Start | Guard | Final error (m) | Worst error (m) | Wall F1 | Runs ending over 0.5 m |\n|---|---|---|---|---|---|")
