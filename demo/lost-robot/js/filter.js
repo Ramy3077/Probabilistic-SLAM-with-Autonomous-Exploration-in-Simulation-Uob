@@ -67,13 +67,17 @@ export class ParticleFilter {
     this.resampled = false;
   }
 
-  // Start with several hypotheses instead of one (game only).
+  // Start with several hypotheses instead of one (game only). Every place gets
+  // the same small cloud, so none is favoured before there is evidence.
   scatter(poses, sxy, sth) {
+    const { rng } = this, m = poses.length;
+    let dx = 0, dy = 0, da = 0;
     for (let i = 0; i < this.n; i++) {
-      const p = poses[i % poses.length];
-      this.x[i] = this.px[i] = p[0] + this.rng.normal() * sxy;
-      this.y[i] = this.py[i] = p[1] + this.rng.normal() * sxy;
-      this.th[i] = this.pth[i] = wrap(p[2] + this.rng.normal() * sth);
+      if (i % m === 0) { dx = rng.normal() * sxy; dy = rng.normal() * sxy; da = rng.normal() * sth; }
+      const p = poses[i % m];
+      this.x[i] = this.px[i] = p[0] + dx;
+      this.y[i] = this.py[i] = p[1] + dy;
+      this.th[i] = this.pth[i] = wrap(p[2] + da);
     }
     this.pose = this.estimate();
     this.spread = this._spread(this.pose);

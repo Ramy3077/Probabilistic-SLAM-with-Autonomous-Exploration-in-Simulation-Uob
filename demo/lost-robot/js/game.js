@@ -82,8 +82,8 @@ export class Game {
     const starts = [start, ...world.maybes.map(([x, y]) => [x, y, start[2]])];
     if (starts.length > 1) start = starts[pick.int(starts.length)]; // a different room each time
     this.start = start;
-    this.me = new Agent(world, start, seed * 31 + 7, { particles, plan: level.knownPlan });
-    if (starts.length > 1) this.me.filter.scatter(starts, 0.12, 0.06);
+    this.me = new Agent(world, start, seed * 31 + 7, { particles: starts.length > 1 ? particles * 2 : particles, plan: level.knownPlan });
+    if (starts.length > 1) this.me.filter.scatter(starts, 0.05, 0.03);
     if (level.knownPlan) this.me.exit = [...world.exit];
     if (!level.knownPlan && Math.hypot(world.exit[0] - start[0], world.exit[1] - start[1]) < 0.1) this.me.exit = [...world.exit];
     this.returning = !!this.me.exit && !level.knownPlan;
@@ -151,7 +151,7 @@ export class Game {
     const adrift = fit < R.GAME_FILTER.searchBelowFit; // what it sees is not what it remembers
     let now = spread > R.LOST || split || adrift ? 'lost' : spread > R.SURE ? 'unsure' : 'sure';
     // A little stickiness so the word does not flicker at the edges.
-    if (was === 'sure' && now === 'unsure' && spread < R.SURE * 1.25) now = 'sure';
+    if (was === 'sure' && now === 'unsure' && spread < R.SURE * 1.15) now = 'sure';
     if (was === 'lost' && now === 'unsure' && spread > R.LOST * 0.8) now = 'lost';
     if (now === 'lost') this.lostTime += R.DT;
     if (now !== was) { this.feeling = now; this.emit('feel', { from: was, to: now }); }

@@ -9,7 +9,7 @@ export const RING_SHARE = 0.85;  // share of the particles that must be inside i
 export const RING_HOLD = 0.9;    // s
 export const BEAMS = 180;
 export const LASER = { rest: 4.6, walk: 3.2, run: 1.25 }; // m
-export const SURE = 0.13;        // m of spread
+export const SURE = 0.1;        // m of spread
 export const LOST = 0.42;        // m of spread
 
 // The project's filter with wider noise: this robot's wheels are worse, and
@@ -18,6 +18,6 @@ export const GAME_FILTER = {
   sigmaHit: 0.08,
   temperature: 0.1,
   motion: { alphas: [0.75, 0.03, 0.50, 0.12], floor: [0.01, 0.02], pSlip: 0.15, axle: 0.45 },
-  mapMaxSpread: 0.45,
+  mapMaxSpread: 0.22,
   searchBelowFit: 0.45,
 };

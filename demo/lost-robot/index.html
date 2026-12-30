@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Lost Robot</title>
+  <meta name="description" content="A small game about not knowing where you are. A real particle filter decides what you see.">
+  <meta name="theme-color" content="#05070a">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-screen="title">
+  <canvas id="view" role="img" aria-label="A dark building, lit only by the robot's laser"></canvas>
+
+  <div id="hud" class="hud" hidden>
+    <div class="hud-top">
+      <p id="floor" class="floor"></p>
+      <div id="battery" class="battery" role="meter" aria-label="Battery" aria-valuemin="0">
+        <span id="batteryWord" class="battery-word">Battery</span>
+        <span class="cell" aria-hidden="true"><i id="charge"></i></span>
+        <span id="seconds" class="num"></span>
+      </div>
+      <button id="pause" class="icon" aria-label="Pause">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4v12M13 4v12"/></svg>
+      </button>
+    </div>
+    <figure id="rival" class="rival" hidden>
+      <canvas id="rivalView" role="img" aria-label="The explorer's map and the edges it is choosing between"></canvas>
+      <figcaption><b>The explorer</b> <span id="rivalSays"></span></figcaption>
+    </figure>
+    <p id="whisper" class="whisper" role="status"></p>
+    <div class="feel" id="feel" data-feel="sure">
+      <svg viewBox="-16 -16 32 32" aria-hidden="true"><circle r="4"/><circle r="4"/><circle r="4"/></svg>
+      <span id="feelWord">Sure</span>
+    </div>
+  </div>
+
+  <main id="title" class="screen title">
+    <h1>Lost Robot</h1>
+    <p class="lead">You see only what your light touches.<br>Your wheels lie. Find the door.</p>
+    <div class="actions">
+      <button id="begin" class="primary">Begin</button>
+      <button id="endless">Endless</button>
+      <button id="race">Race the explorer</button>
+    </div>
+    <ol id="floors" class="floors" aria-label="Floors"></ol>
+    <p id="best" class="small"></p>
+    <button id="sound" class="link" aria-pressed="true">Sound on</button>
+  </main>
+
+  <section id="paused" class="screen paused" hidden aria-label="Paused">
+    <h2>Paused</h2>
+    <p class="keys">Arrow keys or drag to move. Shift, or drag further, to run.<br>Standing still opens the light. Running nearly closes it.</p>
+    <div class="actions">
+      <button id="resume" class="primary">Go on</button>
+      <button id="restart">Start this floor again</button>
+      <button id="quit">Leave</button>
+    </div>
+    <button id="sound2" class="link" aria-pressed="true">Sound on</button>
+  </section>
+
+  <section id="end" class="screen end" hidden aria-label="What really happened">
+    <header>
+      <h2 id="endTitle"></h2>
+      <p id="endLine"></p>
+    </header>
+    <div class="reveal-space" id="space"></div>
+    <div class="reveal-tools">
+      <div class="seg" id="who" role="group" aria-label="Whose map" hidden>
+        <button data-who="me" aria-pressed="true">You</button>
+        <button data-who="rival" aria-pressed="false">The explorer</button>
+      </div>
+      <div class="seg" id="mode" role="group" aria-label="What to show">
+        <button data-mode="mine" aria-pressed="false">Your map</button>
+        <button data-mode="both" aria-pressed="true">Both</button>
+        <button data-mode="true" aria-pressed="false">The building</button>
+      </div>
+      <ul class="legend">
+        <li><i class="dash"></i>Where you thought you were</li>
+        <li><i class="solid"></i>Where you were</li>
+      </ul>
+    </div>
+    <dl id="facts" class="facts"></dl>
+    <div class="actions">
+      <button id="next" class="primary"></button>
+      <button id="again">Again</button>
+      <button id="home">Leave</button>
+    </div>
+  </section>
+
+  <noscript><p class="noscript">Lost Robot needs JavaScript.</p></noscript>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

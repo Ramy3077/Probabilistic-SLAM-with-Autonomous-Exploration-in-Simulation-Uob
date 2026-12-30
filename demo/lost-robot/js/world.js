@@ -90,7 +90,8 @@ export class World {
 
   // Distance to the first wall along a ray, or Infinity (grid traversal).
   ray(x, y, a, max) {
-    const dx = Math.cos(a), dy = Math.sin(a);
+    // Never exactly 0: on a cell edge that would make 0/0 and slip through walls.
+    const dx = Math.cos(a) || 1e-12, dy = Math.sin(a) || 1e-12;
     let j = Math.floor(x / RES), i = Math.floor(y / RES);
     const sj = dx > 0 ? 1 : -1, si = dy > 0 ? 1 : -1;
     const tdx = Math.abs(RES / dx), tdy = Math.abs(RES / dy);
