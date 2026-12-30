@@ -1,0 +1,41 @@
+variant,noise,seed,t,err,explored,done,reason,ms_median,ms_max
+main,1.0,7100,66.0,0.0073,0.9999,True,no reachable frontiers left,7.32,1230.0
+main,1.0,7101,138.3,0.0733,0.9992,True,no reachable frontiers left,6.03,305.3
+main,1.0,7102,126.5,0.1954,0.8951,True,map stopped growing,5.62,1078.0
+main,1.0,7103,66.0,0.0454,0.9994,True,no reachable frontiers left,7.06,271.5
+main,1.0,7104,102.5,0.0733,0.9996,True,no reachable frontiers left,5.99,363.1
+main,1.0,7105,91.6,0.0447,1.0,True,no reachable frontiers left,6.08,619.4
+main,1.0,7106,63.4,0.0071,0.9997,True,no reachable frontiers left,7.32,662.5
+main,1.0,7107,98.6,0.0434,0.9979,True,no reachable frontiers left,6.02,563.8
+main,1.0,7108,85.8,0.0077,0.9991,True,no reachable frontiers left,4.37,371.2
+main,1.0,7109,54.5,0.0412,0.9997,True,no reachable frontiers left,8.24,582.0
+main,1.0,7110,67.3,0.0438,0.9996,True,no reachable frontiers left,5.16,100.0
+main,1.0,7111,92.2,0.0333,1.0,True,no reachable frontiers left,6.18,628.8
+main,1.0,7112,74.9,0.051,0.9988,True,no reachable frontiers left,4.76,71.3
+main,1.0,7113,133.8,0.4405,0.9748,True,no reachable frontiers left,5.61,650.1
+main,1.0,7114,107.6,0.0757,0.9995,True,no reachable frontiers left,4.72,365.2
+main,1.0,7115,83.3,0.0313,0.9999,True,no reachable frontiers left,4.33,408.5
+main,1.0,7116,64.1,0.0069,1.0,True,no reachable frontiers left,7.57,232.4
+main,1.0,7117,109.5,0.0774,0.9996,True,no reachable frontiers left,5.73,550.3
+main,1.0,7118,139.3,0.6066,0.8931,True,map stopped growing,7.3,1035.6
+main,1.0,7119,80.1,0.0474,0.9994,True,no reachable frontiers left,7.7,746.7
+main,2.0,7100,216.1,1.4515,0.9318,True,map stopped growing,6.34,512.6
+main,2.0,7101,51.9,0.0359,0.9999,True,no reachable frontiers left,7.99,559.9
+main,2.0,7102,82.0,0.0037,0.9988,True,no reachable frontiers left,6.77,600.1
+main,2.0,7103,144.7,1.027,0.9985,True,no reachable frontiers left,6.1,616.0
+main,2.0,7104,65.3,0.0085,0.9979,True,no reachable frontiers left,7.39,298.9
+main,2.0,7105,200.4,1.1525,0.9993,True,no reachable frontiers left,5.2,797.0
+main,2.0,7106,73.7,0.054,0.9997,True,no reachable frontiers left,7.16,642.0
+main,2.0,7107,62.1,0.0273,0.9994,True,no reachable frontiers left,8.24,253.6
+main,2.0,7108,63.4,0.0192,0.9993,True,no reachable frontiers left,7.06,266.1
+main,2.0,7109,76.2,0.0845,0.996,True,no reachable frontiers left,7.09,318.5
+main,2.0,7110,67.9,0.0073,0.9995,True,no reachable frontiers left,6.59,675.0
+main,2.0,7111,92.2,0.1239,0.9976,True,no reachable frontiers left,6.27,588.3
+main,2.0,7112,183.1,0.7185,0.9671,True,no reachable frontiers left,6.44,559.8
+main,2.0,7113,88.4,0.0984,0.9986,True,no reachable frontiers left,7.22,273.1
+main,2.0,7114,60.9,0.0184,0.9995,True,no reachable frontiers left,7.68,114.3
+main,2.0,7115,63.4,0.0074,0.9967,True,no reachable frontiers left,7.16,291.1
+main,2.0,7116,53.2,0.0834,0.9974,True,no reachable frontiers left,8.38,302.3
+main,2.0,7117,89.0,0.1235,0.9942,True,no reachable frontiers left,7.13,405.4
+main,2.0,7118,85.2,0.1139,0.9954,True,no reachable frontiers left,6.39,182.6
+main,2.0,7119,64.1,0.0306,0.9966,True,no reachable frontiers left,7.08,57.9

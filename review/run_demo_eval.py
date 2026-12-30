@@ -16,7 +16,8 @@ SPEC = json.loads((ew.ROOT / "demo/maps/rooms.json").read_text())
 def make(variant, noise, seed):
     if variant == "main":
         return runner.Demo(SPEC, num_particles=40, noise=noise, seed=seed)
-    return runner.Demo(SPEC, num_particles=40, noise=noise, seed=seed, loop_closure=variant == "on")
+    return runner.Demo(SPEC, num_particles=40, noise=noise, seed=seed, loop_closure="on" in variant,
+                       stall_guard="guard" in variant)  # the browser demo ships "on+guard"
 
 
 def run(job):
