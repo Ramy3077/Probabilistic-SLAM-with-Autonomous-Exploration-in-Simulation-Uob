@@ -36,3 +36,7 @@ controllers/robot_controller/data.json
 
 # Built demo
 demo/dist/
+
+# Pyodide smoke test (demo/tools/pyodide_smoke.mjs)
+node_modules/
+.pyodide-cache/
