@@ -32,6 +32,17 @@ python3 -m http.server 8000 --directory demo/dist
 # open http://localhost:8000
 ```
 
+## Lost Robot, a game about the filter
+
+[`demo/lost-robot/`](demo/lost-robot/) is a small browser game added after the group project. You steer a robot through a dark building and see it only through a particle filter: when the filter is unsure, the world on screen splits. There are six short floors, endless generated ones, and a race against an explorer that uses this project's frontier score. The filter is a JavaScript port of `slam/` and `models/motion.py`, replayed in the tests against a recorded run of the Python code.
+
+[![Lost Robot, the floor "Three doors": the filter cannot tell which of three identical rooms it is in, so the room is drawn three times](docs/lost-robot.jpg)](demo/lost-robot/)
+
+```bash
+python3 -m http.server 8000 --directory demo/lost-robot
+# open http://localhost:8000
+```
+
 ## Results (2D demo simulator)
 
 These numbers come from the browser demo's 2D simulator (`demo/py/sim.py`) run headless, not from Webots. Each row is 10 runs (seeds 0 to 9) of the full loop until it reaches its terminal state, on the `SLAM_Project.wbt` wall layout. Noise scales the simulator's wheel slip and range noise; the filter's own noise model is unchanged. Pose error is the distance between the filter's estimate and the true position at the end of the run. Free space mapped is the share of the world's free cells that the estimated map has marked as known.
@@ -116,6 +127,7 @@ controllers/robot_controller/
   tests/                   frontier and metric tests
 tests/                     particle filter and SLAM loop tests
 demo/                      browser demo (Pyodide) and its build script
+  lost-robot/              browser game around the filter (JavaScript, later addition)
 scripts/bench_demo.py      headless benchmark of the demo simulator
 results/                   benchmark CSVs
 webots_worlds/             the four Webots worlds
