@@ -14,12 +14,19 @@ const C = {
   front: css.getPropertyValue("--front").trim(),
   plan: css.getPropertyValue("--plan").trim(),
   wall: css.getPropertyValue("--wall").trim(),
+  loop: css.getPropertyValue("--loop").trim(),
 };
 
 const ROBOT_RADIUS = 0.225;
 const LIDAR_BEAMS = 180;
 
-let map = null;          // map spec (from rooms.json)
+let maps = {};           // world name -> map spec
+let map = null;          // the current one
+let world = "rooms";
+let runId = 0;
+let snap = null;         // a loop closing: the animation from the old map to the corrected one
+let corrections = 0;     // number of them this run
+let largest = 0;         // m
 let truthLayer = null;   // offscreen canvas of the real walls
 let gridLayer = null;    // offscreen canvas of the estimated occupancy grid
 let gridImg = null;
@@ -41,7 +48,8 @@ worker.onmessage = (e) => {
     }
   }
   else if (m.type === "ready") onReady(m);
-  else if (m.type === "frame") onFrame(m);
+  else if (m.type === "frame") { if (m.run === runId) onFrame(m); }
+  else if (m.type === "closure") { if (m.run === runId) onClosure(m); }
   else if (m.type === "error") showError(m.text);
 };
 worker.onerror = (e) => showError(e.message || "Worker failed to start");
@@ -56,20 +64,33 @@ function showError(text) {
 }
 
 function onReady(m) {
-  map = m.map;
+  maps = m.maps;
   $("files").textContent = "Loaded from the repo: " + m.files.filter((f) => !f.endsWith("__init__.py")).join("  ");
-  buildTruthLayer();
-  gridLayer = document.createElement("canvas");
-  gridLayer.width = map.width;
-  gridLayer.height = map.height;
-  gridImg = gridLayer.getContext("2d").createImageData(map.width, map.height);
   ready = true;
+  $("tour").disabled = false;
   $("play").disabled = false;
   $("reset").disabled = false;
   reset();
   overlay.classList.add("hidden");
   setRunning(true);
 }
+
+function loadWorld() {
+  if (map === maps[world]) return;
+  map = maps[world];
+  buildTruthLayer();
+  gridLayer = document.createElement("canvas");
+  gridLayer.width = map.width;
+  gridLayer.height = map.height;
+  gridImg = gridLayer.getContext("2d").createImageData(map.width, map.height);
+  $("worldHint").textContent = WORLD_HINT[world];
+  for (const o of $("world").children) o.setAttribute("aria-checked", String(o.dataset.v === world));
+}
+
+const WORLD_HINT = {
+  rooms: "The robot picks its own goals and explores.",
+  loop: "The robot follows the corridor wall by LiDAR, one lap and a bit, so it always comes back round.",
+};
 
 function buildTruthLayer() {
   truthLayer = document.createElement("canvas");
@@ -97,10 +118,17 @@ function hex(h) {
 }
 
 function reset() {
+  loadWorld();
+  snap = null;
+  corrections = 0;
+  largest = 0;
+  $("snapMsg").hidden = true;
+  runId++;
   trailTrue = [];
   trailEst = [];
   frame = null;
-  worker.postMessage({ type: "reset", particles: +$("particles").value, noise: +$("noise").value });
+  worker.postMessage({ type: "reset", particles: +$("particles").value, noise: +$("noise").value,
+    world, closure: $("closure").checked, id: runId });
 }
 
 function setRunning(on) {
@@ -145,7 +173,8 @@ function onFrame(f) {
   }
   const msg = $("doneMsg");
   if (complete) {
-    msg.textContent = `Done: ${Math.round(f.explored * 100)}% mapped in ${Math.round(f.t)} s, final pose error ${f.err.toFixed(2)} m (${f.doneReason}).`;
+    msg.textContent = `Done: ${Math.round(f.explored * 100)}% mapped in ${Math.round(f.t)} s, final pose error ${f.err.toFixed(2)} m (${f.doneReason}).`
+      + (corrections ? ` Loop closure corrected the map ${corrections === 1 ? "once" : corrections + " times"}, by up to ${largest.toFixed(2)} m.` : "");
     msg.hidden = false;
   } else if (!msg.hidden) {
     msg.hidden = true;
@@ -154,12 +183,83 @@ function onFrame(f) {
   dirty = true;
 }
 
+const smooth = (t) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+
+// The worker holds the run for holdMs: first the old map stays with the new
+// closure edges stretched across the error, then everything moves into place.
+function onClosure(m) {
+  corrections++;
+  largest = Math.max(largest, m.max);
+  const old = document.createElement("canvas");
+  old.width = map.width;
+  old.height = map.height;
+  old.getContext("2d").drawImage(gridLayer, 0, 0);
+  if (m.show) {
+    const pairs = (a) => Array.from({ length: a.length / 2 }, (_, k) => [a[2 * k], a[2 * k + 1]]);
+    snap = { t0: performance.now(), wait: calm.matches ? 0 : m.holdMs * 0.4, move: calm.matches ? 1 : m.holdMs * 0.4,
+             end: m.holdMs, old, before: pairs(m.before), after: pairs(m.after) };
+    const msg = $("snapMsg");
+    msg.textContent = `Loop closed. The map moved by up to ${m.max.toFixed(2)} m.`;
+    msg.hidden = false;
+  }
+  trailEst = [];
+  for (let k = 0; k < m.trail.length; k += 2) trailEst.push([m.trail[k], m.trail[k + 1]]);
+  dirty = true;
+}
+
+// 0 = still the old map, 1 = corrected
+function snapPhase() {
+  if (!snap) return 1;
+  const t = performance.now() - snap.t0;
+  if (t > snap.end) {
+    snap = null;
+    $("snapMsg").hidden = true;
+    if (frame) updateStats(frame);
+    return 1;
+  }
+  dirty = true; // keep drawing
+  return smooth((t - snap.wait) / snap.move);
+}
+
+const mix = (a, b, u) => a.map((p, k) => [p[0] + (b[k][0] - p[0]) * u, p[1] + (b[k][1] - p[1]) * u]);
+
+// Closure edges join two keyframes the filter had at different places and the
+// optimiser now holds together. While the map snaps they shrink with it.
+function drawEdges(f, u) {
+  const e = f.edges;
+  if (!e.length) return;
+  const shift = (x, y) => {
+    if (!snap || u >= 1) return [x, y];
+    let best = 0, d = Infinity;
+    snap.after.forEach((p, k) => { const q = (p[0] - x) ** 2 + (p[1] - y) ** 2; if (q < d) { d = q; best = k; } });
+    const a = snap.after[best], b = snap.before[best];
+    return [x + (b[0] - a[0]) * (1 - u), y + (b[1] - a[1]) * (1 - u)];
+  };
+  ctx.strokeStyle = ctx.fillStyle = C.loop;
+  ctx.lineWidth = Math.max(1.5, view.s * 0.45);
+  for (let k = 0; k < e.length; k += 4) {
+    const a = shift(e[k], e[k + 1]), b = shift(e[k + 2], e[k + 3]);
+    ctx.beginPath();
+    ctx.moveTo(px(a[0]), py(a[1]));
+    ctx.lineTo(px(b[0]), py(b[1]));
+    ctx.stroke();
+    for (const p of [a, b]) {
+      ctx.beginPath();
+      ctx.arc(px(p[0]), py(p[1]), Math.max(2, view.s * 0.7), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
 function updateStats(f) {
   $("sTime").textContent = f.t.toFixed(1) + " s";
-  $("sErr").textContent = f.err.toFixed(2) + " m";
+  // while the old map is still on screen, show the error it had
+  if (!snap) $("sErr").textContent = f.err.toFixed(2) + " m";
   $("sHerr").textContent = ((f.herr * 180) / Math.PI).toFixed(1) + "°";
   $("sSpread").textContent = Math.round(f.spread * 100) + " cm";
   $("sExpl").textContent = Math.round(f.explored * 100) + "%";
+  $("sLoops").textContent = !$("closure").checked ? "off" : String(corrections);
   $("sMs").textContent = f.stepMs ? f.stepMs.toFixed(1) + " ms" : "-";
 }
 
@@ -211,7 +311,14 @@ function draw() {
   ctx.stroke();
 
   const gw = map.width * view.s, gh = map.height * view.s;
+  const u = snapPhase();
+  if (u < 1) {
+    ctx.globalAlpha = 1 - u;
+    ctx.drawImage(snap.old, view.ox, view.oy, gw, gh);
+  }
+  ctx.globalAlpha = u;
   ctx.drawImage(gridLayer, view.ox, view.oy, gw, gh);
+  ctx.globalAlpha = 1;
 
   if ($("showTruth").checked) {
     ctx.globalAlpha = 0.32;
@@ -230,7 +337,7 @@ function draw() {
   }
 
   // LiDAR hits, placed from the estimated pose
-  if ($("showScan").checked) {
+  if (u === 1 && $("showScan").checked) {
     ctx.fillStyle = "rgba(255,255,255,0.75)";
     const [ex, ey, et] = f.est;
     const inc = (2 * Math.PI) / LIDAR_BEAMS;
@@ -259,9 +366,10 @@ function draw() {
   }
 
   trail(trailTrue, C.truth, 0.9);
-  trail(trailEst, C.est, 0.9);
+  trail(u < 1 ? mix(snap.before, snap.after, u) : trailEst, C.est, 0.9);
+  drawEdges(f, u);
 
-  if ($("showParticles").checked) {
+  if (u === 1 && $("showParticles").checked) {
     ctx.fillStyle = C.part;
     ctx.globalAlpha = 0.85;
     const r = Math.max(1.2, view.s * 0.35);
@@ -274,7 +382,10 @@ function draw() {
   }
 
   robot(f.true, C.truth, false);
-  robot(f.est, C.est, true);
+  if (u < 1) {
+    const e = mix(snap.before, snap.after, u).pop();
+    robot([e[0], e[1], f.est[2]], C.est, true);
+  } else robot(f.est, C.est, true);
 }
 
 function trail(pts, color, alpha) {
@@ -320,12 +431,34 @@ $("play").onclick = () => {
 };
 $("reset").onclick = () => reset();
 
+function setSpeed(v) {
+  for (const o of $("speed").children) o.setAttribute("aria-checked", String(+o.dataset.v === v));
+  worker.postMessage({ type: "speed", value: v });
+}
 $("speed").addEventListener("click", (e) => {
   const b = e.target.closest("button");
-  if (!b) return;
-  for (const o of $("speed").children) o.setAttribute("aria-checked", String(o === b));
-  worker.postMessage({ type: "speed", value: +b.dataset.v });
+  if (b) setSpeed(+b.dataset.v);
 });
+
+$("world").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b || !ready || b.dataset.v === world) return;
+  world = b.dataset.v;
+  reset();
+  setRunning(true);
+});
+$("closure").addEventListener("change", () => {
+  if (!ready) return;
+  reset();
+  setRunning(true);
+});
+$("tour").onclick = () => {
+  world = "loop";
+  $("closure").checked = true;
+  setSpeed(0);
+  reset();
+  setRunning(true);
+};
 
 $("particles").addEventListener("input", (e) => ($("pOut").textContent = e.target.value));
 $("particles").addEventListener("change", () => ready && reset());

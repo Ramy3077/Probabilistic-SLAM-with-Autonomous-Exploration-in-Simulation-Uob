@@ -6,6 +6,8 @@ call to step(), with the Webots robot replaced by sim.SimRobot. Every
 algorithmic piece is imported from the project unchanged:
 
     slam.fastslam      ParticleFilterSLAM (particle filter + occupancy map)
+    slam.loop_closure  LoopCloser (optional: pose graph, map rebuild)
+    slam.stall_guard   StallGuard (optional: wheels turning, robot not moving)
     slam.occupancy     OccupancyGrid, LaserScan, inverse sensor model
     models.motion      sample_motion_diffdrive (odometry motion model)
     explore.frontiers  detect_frontiers, cluster_frontiers
@@ -24,7 +26,9 @@ from explore.frontiers import cluster_frontiers, detect_frontiers
 from explore.planner import choose_frontier
 from models.motion import sample_motion_diffdrive
 from slam.fastslam import FastSLAMConfig, ParticleFilterSLAM
+from slam.loop_closure import LoopCloser
 from slam.occupancy import GridSpec, LaserScan, OccupancyGrid
+from slam.stall_guard import StallGuard
 
 from sim import LIDAR_MAX_RANGE, SimRobot, World
 
@@ -68,7 +72,8 @@ def _quiet(*_a, **_k):
 
 
 class Demo:
-    def __init__(self, map_spec: dict, num_particles: int = 40, noise: float = 1.0, seed: int | None = None):
+    def __init__(self, map_spec: dict, num_particles: int = 40, noise: float = 1.0, seed: int | None = None,
+                 loop_closure: bool = False, stall_guard: bool = False):
         self.rng = np.random.default_rng(seed)
         self.world = World(map_spec)
         self.robot = SimRobot(self.world, self.rng, noise)
@@ -83,13 +88,17 @@ class Demo:
             l_free=-0.4,
         )
         self.grid = OccupancyGrid(spec)
+        self.guard = StallGuard(sample_motion_diffdrive) if stall_guard else None
         self.slam = ParticleFilterSLAM(
             grid=self.grid,
             init_pose=self.world.start.copy(),
-            motion_model=sample_motion_diffdrive,
+            motion_model=self.guard.motion_model if self.guard else sample_motion_diffdrive,
             config=FastSLAMConfig(num_particles=num_particles, beam_subsample=1, resample_threshold_ratio=0.5),
             rng=self.rng,
         )
+        self.closer = LoopCloser(self.slam) if loop_closure else None
+        self.closure = None         # last ClosureEvent
+        self.closure_count = 0      # corrections applied so far
         self.origin_xy = (spec.origin_x, spec.origin_y)
         self.resolution = spec.resolution
         self.path_planner = InflatedAStarPlanner(safety_distance=0.45, allow_diagonal=True)
@@ -112,6 +121,9 @@ class Demo:
         self._odom = (0.0, 0.0)
         self.done = False
         self.done_reason = ""
+        self.patrol = map_spec.get("mode") == "patrol"
+        self.patrol_heading = None
+        self.patrol_turns = 0
         # demo-side recovery state (see _approach_goal and _watchdog)
         self.goal_best_dist = math.inf
         self.goal_best_step = 0
@@ -160,8 +172,14 @@ class Demo:
         # 2) SLAM update
         scan = LaserScan(ranges=ranges, angle_min=angle_min, angle_inc=angle_inc,
                          range_min=0.1, range_max=LIDAR_MAX_RANGE)
+        if self.guard is not None:
+            self.guard.update((v_l, v_r), DT, scan)
         pose = self.slam.step(control=(v_l, v_r), dt=DT, scan=scan)
         self.pose = np.array(pose, dtype=float)
+        if self.closer is not None:
+            event = self.closer.update(self.pose, scan, (v_l, v_r), DT)
+            if event is not None:
+                self._map_corrected(event)
         x, y, theta = self.pose
         pose_ij = self.slam.grid.world_to_grid(x, y)
 
@@ -171,9 +189,61 @@ class Demo:
 
         self.step_count += 1
 
+    # -- patrol: drive round a ring corridor on LiDAR alone, no planner --
+    PATROL_SIDE = 1.0       # m kept from the outer (right-hand) wall
+    PATROL_TURNS = 5        # one lap is 4 left turns; the 5th ends the overlap
+
+    def _sector(self, ranges, bearing, half=0.12):
+        """Median range around a bearing (rad, robot frame); open space reads as the LiDAR limit."""
+        n = ranges.size
+        k = int(round((bearing + math.pi) / (2 * math.pi) * n))
+        h = max(1, int(round(half / (2 * math.pi) * n)))
+        r = ranges[np.arange(k - h, k + h + 1) % n]
+        return float(np.median(np.where(np.isfinite(r), r, LIDAR_MAX_RANGE)))
+
+    def _patrol(self, theta, ranges):
+        if self.patrol_heading is None:
+            self.patrol_heading = float(self.world.start[2])
+        front = self._sector(ranges, self.patrol_heading - theta)
+        err = (self.patrol_heading - theta + math.pi) % (2 * math.pi) - math.pi
+        if front < self.PATROL_SIDE and abs(err) < 0.3:
+            self.patrol_turns += 1
+            if self.patrol_turns >= self.PATROL_TURNS:
+                self._finish("patrol finished")
+                return 0.0, 0.0
+            self.patrol_heading += math.pi / 2
+            err += math.pi / 2
+        side = self._sector(ranges, self.patrol_heading - math.pi / 2 - theta)
+        if side < 2.0:      # steer back to the lane, gently
+            err += max(-0.25, min(0.25, 0.8 * (self.PATROL_SIDE - side)))
+        return (0.5 * math.cos(err) if abs(err) < 0.8 else 0.0), max(-1.5, min(1.5, 2.0 * err))
+
+    def _map_corrected(self, event) -> None:
+        """The map moved under the planner: drop everything tied to the old one."""
+        self.closure = event
+        self.closure_count += 1
+        self.pose = event.pose
+        self.current_path = []
+        self.current_target_frontier = None
+        self.target_cell = None
+        self.goal_xy = None
+        self.goal_best_dist = math.inf
+        self.goal_best_step = self.step_count
+        self.approach_until = 0
+        self.planning_fail_cooldown = 0
+        self.consecutive_planning_failures = 0
+        self.looked = []
+        self.ignored[:] = False
+        self.anchor = (self.pose[0], self.pose[1], self.step_count)
+        # the rebuilt map can have fewer smeared cells than the watchdog's mark
+        self.known_cells = min(self.known_cells, int((self.slam.grid.log_odds != 0).sum()))
+        self.progress_step = self.step_count
+
     def _control(self, x, y, theta, pose_ij, ranges):
         if self.done:
             return 0.0, 0.0
+        if self.patrol:
+            return self._patrol(theta, ranges)
         self._watchdog()
         self._goal_timeout(x, y)
         self._no_motion(x, y)
@@ -484,9 +554,26 @@ class Demo:
             "spread": float(np.sqrt(poses[:, 0].var() + poses[:, 1].var())),
             "n": len(poses),
             "explored": float(((codes != 0) & free_world).sum() / max(1, free_world.sum())),
+            "closures": self.closure_count,
+            "loop_edges": self._loop_edges(),
             "done": self.done,
             "done_reason": self.done_reason,
         }
+
+    def _loop_edges(self) -> np.ndarray:
+        """Endpoints of the accepted closure edges, x0 y0 x1 y1 each."""
+        if self.closer is None or not self.closer.loops:
+            return np.zeros(0)
+        p = np.array(self.closer.poses)[:, :2]
+        i, j = np.array([(e.i, e.j) for e in self.closer.loops]).T
+        return np.hstack([p[i], p[j]]).ravel()
+
+    def closure_frame(self) -> dict:
+        """What the renderer needs to show the last correction."""
+        e = self.closure
+        return {"correction": e.correction, "max_correction": e.max_correction,
+                "old": e.old_poses[:, :2].ravel(), "new": e.new_poses[:, :2].ravel(),
+                "trail": self.closer.trajectory()[:, :2].ravel()}
 
 
 def silence_prints():

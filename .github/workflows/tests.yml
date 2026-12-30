@@ -19,3 +19,15 @@ jobs:
       - run: pytest -v
       - name: Build the browser demo
         run: sh demo/build.sh
+
+  pyodide:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sh demo/build.sh
+      - run: npm install --no-save pyodide@0.27.7 # the version demo/worker.js pins
+      - name: Close a loop in the browser's Python runtime
+        run: node demo/tools/pyodide_smoke.mjs
