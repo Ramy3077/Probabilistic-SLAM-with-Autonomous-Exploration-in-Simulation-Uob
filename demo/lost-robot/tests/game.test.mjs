@@ -150,3 +150,16 @@ test('leaning on a wall is no evidence: Three doors is not solved, wrongly, from
   }
   assert.deepEqual(wrong, [], 'seeds that settled on the wrong room');
 });
+
+test('the door is not found in the dark', () => {
+  const g = new Game(level('blackout'), { seed: 1, particles: 60 });
+  while (!g.dark) g.tick(STILL);
+  const [x, y] = g.world.exit;
+  g.me.body.pose = [x, y - 0.7, 0];
+  g.tick(STILL);
+  assert.equal(g.me.exitSeen, false);
+  assert.equal(g.me.exit, null);
+  while (g.dark) g.tick(STILL);
+  g.tick(STILL);
+  assert.ok(g.me.exit, 'and it is once the light is back');
+});

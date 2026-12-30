@@ -62,7 +62,7 @@ export class Agent {
     this.worstError = Math.max(this.worstError, this.error);
     if (this.ticks++ % 3 === 0) this.trail.push([p[0], p[1], t[0], t[1], filter.spread]);
     const e = this.world.exit;
-    if (this.world.sees(t[0], t[1], e[0], e[1], 7)) { this.exit = this.believe(e[0], e[1]); this.exitSeen = true; } else this.exitSeen = false;
+    if (!dark && this.world.sees(t[0], t[1], e[0], e[1], 7)) { this.exit = this.believe(e[0], e[1]); this.exitSeen = true; } else this.exitSeen = false;
   }
 
   // The door opens when the robot is there and nearly all of its particles agree.
@@ -208,7 +208,7 @@ export class Game {
     } else {
       this.dock = Math.max(0, this.dock - R.DT * 2);
       // Certain, standing in the ring you believe in, and it is not here.
-      if (inside >= R.RING_SHARE && !there && !me.exitSeen) {
+      if (inside >= R.RING_SHARE && !there && !me.exitSeen && !this.dark) {
         this.wrongDoor += R.DT;
         if (this.wrongDoor > 0.7 && !this.toldWrong) { this.toldWrong = true; this.emit('wrongDoor'); }
       } else { this.wrongDoor = 0; this.toldWrong = false; }
