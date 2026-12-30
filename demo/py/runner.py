@@ -7,6 +7,7 @@ algorithmic piece is imported from the project unchanged:
 
     slam.fastslam      ParticleFilterSLAM (particle filter + occupancy map)
     slam.loop_closure  LoopCloser (optional: pose graph, map rebuild)
+    slam.stall_guard   StallGuard (optional: wheels turning, robot not moving)
     slam.occupancy     OccupancyGrid, LaserScan, inverse sensor model
     models.motion      sample_motion_diffdrive (odometry motion model)
     explore.frontiers  detect_frontiers, cluster_frontiers
@@ -27,6 +28,7 @@ from models.motion import sample_motion_diffdrive
 from slam.fastslam import FastSLAMConfig, ParticleFilterSLAM
 from slam.loop_closure import LoopCloser
 from slam.occupancy import GridSpec, LaserScan, OccupancyGrid
+from slam.stall_guard import StallGuard
 
 from sim import LIDAR_MAX_RANGE, SimRobot, World
 
@@ -71,7 +73,7 @@ def _quiet(*_a, **_k):
 
 class Demo:
     def __init__(self, map_spec: dict, num_particles: int = 40, noise: float = 1.0, seed: int | None = None,
-                 loop_closure: bool = False):
+                 loop_closure: bool = False, stall_guard: bool = False):
         self.rng = np.random.default_rng(seed)
         self.world = World(map_spec)
         self.robot = SimRobot(self.world, self.rng, noise)
@@ -86,10 +88,11 @@ class Demo:
             l_free=-0.4,
         )
         self.grid = OccupancyGrid(spec)
+        self.guard = StallGuard(sample_motion_diffdrive) if stall_guard else None
         self.slam = ParticleFilterSLAM(
             grid=self.grid,
             init_pose=self.world.start.copy(),
-            motion_model=sample_motion_diffdrive,
+            motion_model=self.guard.motion_model if self.guard else sample_motion_diffdrive,
             config=FastSLAMConfig(num_particles=num_particles, beam_subsample=1, resample_threshold_ratio=0.5),
             rng=self.rng,
         )
@@ -169,6 +172,8 @@ class Demo:
         # 2) SLAM update
         scan = LaserScan(ranges=ranges, angle_min=angle_min, angle_inc=angle_inc,
                          range_min=0.1, range_max=LIDAR_MAX_RANGE)
+        if self.guard is not None:
+            self.guard.update((v_l, v_r), DT, scan)
         pose = self.slam.step(control=(v_l, v_r), dt=DT, scan=scan)
         self.pose = np.array(pose, dtype=float)
         if self.closer is not None:

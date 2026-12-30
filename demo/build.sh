@@ -15,7 +15,7 @@ cp "$HERE"/maps/*.json "$OUT/maps/"
 
 # Only the modules the demo imports.
 FILES=""
-for f in slam/__init__.py slam/fastslam.py slam/occupancy.py slam/particles.py slam/loop_closure.py \
+for f in slam/__init__.py slam/fastslam.py slam/occupancy.py slam/particles.py slam/loop_closure.py slam/stall_guard.py \
          models/motion.py \
          explore/__init__.py explore/frontiers.py explore/planner.py \
          control/path_planner.py control/waypoint_follow.py; do

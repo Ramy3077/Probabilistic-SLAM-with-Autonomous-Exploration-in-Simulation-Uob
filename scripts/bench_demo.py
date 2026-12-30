@@ -30,14 +30,14 @@ MAX_SIM_SECONDS = 600.0
 
 
 def run_one(args):
-    particles, noise, seed = args
+    particles, noise, seed, guard = args
     import numpy as np
     import runner
 
     runner.silence_prints()
     np.random.seed(seed)  # only needed to reproduce runs of older checkouts
     spec = json.loads((ROOT / "demo" / "maps" / "rooms.json").read_text())
-    demo = runner.Demo(spec, num_particles=particles, noise=noise, seed=seed)
+    demo = runner.Demo(spec, num_particles=particles, noise=noise, seed=seed, stall_guard=guard)
     limit = int(MAX_SIM_SECONDS / runner.DT)
     while not demo.done and demo.step_count < limit:
         demo.step()
@@ -96,6 +96,8 @@ def main():
     ap.add_argument("--out", type=Path, default=ROOT / "results")
     ap.add_argument("--summarise-only", action="store_true",
                     help="rebuild the summary from an existing bench_demo_runs.csv without re-running")
+    ap.add_argument("--stall-guard", action="store_true",
+                    help="run with slam/stall_guard.py on (use another --out to keep the published CSVs)")
     a = ap.parse_args()
 
     if a.summarise_only:
@@ -105,7 +107,7 @@ def main():
                      "pose_error_m": float(r["pose_error_m"]), "terminated": r["terminated"] == "True"}
                     for r in csv.DictReader(fh)]
     else:
-        jobs = [(p, n, s) for p in a.particles for n in a.noise for s in range(a.seeds)]
+        jobs = [(p, n, s, a.stall_guard) for p in a.particles for n in a.noise for s in range(a.seeds)]
         with ProcessPoolExecutor(max_workers=a.jobs) as pool:
             rows = []
             for r in pool.map(run_one, jobs):
