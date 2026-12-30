@@ -200,19 +200,24 @@ export class Body {
     this.wet = world.isWet(x, y);
     const grip = this.wet ? 0.38 + 0.25 * Math.abs(Math.sin(x * 9 + y * 7)) : 1;
     const v = this.v * (1 + bias[0]) * grip;
-    const w = this.w * (1 + rng.normal() * 0.04) + bias[1] * Math.abs(this.v) * (this.wet ? 5 : 1);
-    const nth = th + w * dt;
+    const turn = this.w * (1 + rng.normal() * 0.04), slip = bias[1] * Math.abs(this.v) * (this.wet ? 5 : 1);
+    const w = turn + slip;
     const dx = v * dt * Math.cos(th + (w * dt) / 2), dy = v * dt * Math.sin(th + (w * dt) / 2);
     this.bumped = false;
-    let nx = x + dx, ny = y + dy;
+    let nx = x + dx, ny = y + dy, made = 1; // share of the step the wall allowed
     if (world.collides(nx, ny)) {
       this.bumped = Math.hypot(dx, dy) > 0.012;
       if (!world.collides(nx, y)) ny = y;
       else if (!world.collides(x, ny)) nx = x;
       else { nx = x; ny = y; }
+      made = dx || dy ? Math.max(0, ((nx - x) * dx + (ny - y) * dy) / (dx * dx + dy * dy)) : 0;
     }
+    // Held by a wall, the wheels stall: they neither slip nor report way that was
+    // not made. Letting them spin on told the filter a story no room could fit,
+    // and it settled on one of them by chance.
+    const nth = th + (turn + slip * made) * dt;
     this.pose = [nx, ny, Math.atan2(Math.sin(nth), Math.cos(nth))];
-    return [this.v - (this.w * AXLE) / 2, this.v + (this.w * AXLE) / 2];
+    return [this.v * made - (this.w * AXLE) / 2, this.v * made + (this.w * AXLE) / 2];
   }
 
   scan(beams, every, range) {

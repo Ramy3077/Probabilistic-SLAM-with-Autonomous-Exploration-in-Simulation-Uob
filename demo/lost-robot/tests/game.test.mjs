@@ -122,3 +122,31 @@ test('bad maps are refused', () => {
   assert.throws(() => parseMap(['+---+', '| > |', '+--+']));
   assert.throws(() => parseMap(['+---+', '| X |', '+---+']));
 });
+
+test('a robot jammed against a wall stays put, heading included, and its wheels say so', () => {
+  const g = new Game(level('twins'), { seed: 1, particles: 60 }), body = g.me.body;
+  while (!body.bumped) g.tick({ heading: 0, throttle: R.WALK });
+  for (let i = 0; i < 30; i++) g.tick({ heading: 0, throttle: R.WALK }); // finish turning and settle
+  const from = [...body.pose];
+  let rolled = 0;
+  for (let i = 0; i < 100; i++) {
+    body.drive({ heading: 0, throttle: R.WALK }, 0, R.DT);
+    body.w = 0;
+    const [l, r] = body.advance(R.DT);
+    rolled += ((l + r) / 2) * R.DT;
+  }
+  const moved = Math.hypot(body.pose[0] - from[0], body.pose[1] - from[1]);
+  assert.ok(Math.abs(rolled - moved) < 0.1, `wheels claim ${rolled.toFixed(2)} m, it moved ${moved.toFixed(2)} m`);
+  assert.ok(Math.abs(body.pose[2] - from[2]) < 0.02, `heading slipped ${(body.pose[2] - from[2]).toFixed(3)} rad`);
+});
+
+test('leaning on a wall is no evidence: Three doors is not solved, wrongly, from inside a room', () => {
+  const wrong = [];
+  for (let seed = 1; seed <= 6; seed++) {
+    const g = new Game(level('twins'), { seed });
+    while (!g.bumps) g.tick({ heading: 0, throttle: R.WALK });
+    for (let i = 0; i < 4 / R.DT; i++) g.tick({ heading: 0, throttle: R.WALK });
+    if (g.me.modes.length === 1 && g.me.error > 1) wrong.push(seed);
+  }
+  assert.deepEqual(wrong, [], 'seeds that settled on the wrong room');
+});
