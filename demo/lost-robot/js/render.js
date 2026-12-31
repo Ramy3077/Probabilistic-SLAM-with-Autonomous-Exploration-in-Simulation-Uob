@@ -702,6 +702,7 @@ export class Renderer {
         const i = (c / g.width) | 0, j = c % g.width;
         if (j < x0) x0 = j; if (j > x1) x1 = j; if (i < y0) y0 = i; if (i > y1) y1 = i;
       }
+      if (x1 < x0) { rival._edgeTick = undefined; return; } // nothing known yet, so nowhere to look
       rival._box = [x0 * RES, y0 * RES, Math.max(3, (x1 - x0) * RES), Math.max(3, (y1 - y0) * RES)];
     }
     // Fit what it knows so far, easing as that grows.

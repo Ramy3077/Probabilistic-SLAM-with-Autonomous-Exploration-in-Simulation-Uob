@@ -113,6 +113,9 @@ await Promise.all([
   })(),
   (async () => {
     const t = await open('race', '?race&seed=5&auto=1.1', { phone: true });
+    await t.until(() => lostRobot.game.rival._box && lostRobot.game.rival.ticks > 10);
+    const off = await t.state(() => { const { _box: b, _view: v } = lostRobot.game.rival; return Math.hypot(v[0] - b[0] - b[2] / 2, v[1] - b[1] - b[3] / 2); });
+    check('the explorer\'s map is in its panel from the start', off < 0.6, `${off.toFixed(1)} m off`);
     await t.page.waitForTimeout(9000); await t.shot('9s');
     await t.until(() => lostRobot.screen === 'end', 100000);
     await t.page.click('[data-who="rival"]'); await t.page.waitForTimeout(1200); await t.shot('rival-map');

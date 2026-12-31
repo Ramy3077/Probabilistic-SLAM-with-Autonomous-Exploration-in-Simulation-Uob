@@ -126,15 +126,16 @@ export class Reveal {
     ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
     ctx.fillStyle = '#fff';
     for (const p of [a, b]) { ctx.beginPath(); ctx.arc(p[0], p[1], 3 / s, 0, TAU); ctx.fill(); }
-    ctx.font = `600 ${13 / s}px ui-sans-serif, system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const tw = ctx.measureText(text).width / 2 + 7 / s, off = up ? tw + 8 / s : 18 / s;
+    ctx.font = '600 13px ui-sans-serif, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const tw = (ctx.measureText(text).width / 2 + 7) / s, off = up ? tw + 8 / s : 18 / s;
     const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
     ctx.save();
     if (up) { ctx.translate(clamp(mx, 10 / s, W - 10 / s), my + off > H - tw ? my - off : my + off); ctx.rotate(-Math.PI / 2); }
     else ctx.translate(clamp(mx, tw, W - tw), my - off < 10 / s ? my + off : my - off);
     ctx.fillStyle = 'rgba(5,7,10,0.92)'; ctx.beginPath(); ctx.rect(-tw, -10 / s, tw * 2, 20 / s); ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1 / s; ctx.stroke();
-    ctx.fillStyle = '#fff'; ctx.fillText(text, 0, 0.5 / s);
+    // Letters at their real size: WebKit drops the point from ones under a pixel.
+    ctx.scale(1 / s, 1 / s); ctx.fillStyle = '#fff'; ctx.fillText(text, 0, 0.5);
     ctx.restore();
     ctx.globalAlpha = 1;
   }
