@@ -69,7 +69,8 @@ test('the explorer finishes the race on its own, and that ends it', () => {
 test('running makes you unsure; standing still brings certainty back', () => {
   for (let seed = 1; seed <= 5; seed++) {
     const g = new Game(level('haste'), { seed, particles: 400 });
-    while (g.me.pose[0] < 7) g.tick({ heading: 0, throttle: R.RUN });
+    // Stop short of the pillar at 4.7 m: some seeds jam on it, as they should.
+    while (g.me.pose[0] < 4 && g.time < 10) g.tick({ heading: 0, throttle: R.RUN });
     const after = g.me.filter.spread;
     assert.ok(after > R.SURE, `seed ${seed}: spread ${after}`);
     for (let i = 0; i < 60; i++) g.tick(STILL);
