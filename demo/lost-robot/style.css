@@ -64,6 +64,7 @@ button.link:hover { color: var(--text); }
 /* In play. */
 .hud { position: fixed; inset: 0; pointer-events: none; }
 .hud button { pointer-events: auto; }
+.hud.leaving { opacity: 0; transition: opacity 0.45s 0.1s; }
 .hud-top { position: absolute; top: max(14px, env(safe-area-inset-top)); left: 22px; right: 14px; display: flex; align-items: center; gap: 18px; }
 .floor { flex: 1; font-size: 15px; color: #b4c3cd; }
 .floor path { stroke-width: 0.9; }
@@ -142,11 +143,13 @@ button.link:hover { color: var(--text); }
   .title .actions button { padding-inline: 8px; }
   .floors { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 0; width: 100%; margin: 0; }
   .floors li:nth-child(3n)::before { right: auto; width: 26px; }
+  .paused .actions { display: grid; width: min(100%, 280px); }
   .battery-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .battery[data-low="true"] .battery-word { position: static; width: auto; height: auto; clip-path: none; }
   .hud-top { left: 18px; gap: 12px; }
   .floor { font-size: 12px; }
   .rival { left: 14px; right: 14px; top: 74px; width: auto; display: grid; grid-template-columns: 56% 1fr; align-items: center; }
+  .race .arrive { top: 268px; }
   .rival canvas { height: 132px; }
   .rival figcaption { padding: 8px 12px; }
   .rival b { display: block; }

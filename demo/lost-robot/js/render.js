@@ -63,6 +63,9 @@ export class Renderer {
     return c;
   }
 
+  // A machine this slow also goes without concrete, bloom and most echoes.
+  get thrift() { return this.quality < 0.7; }
+
   // Trade sharpness for smoothness when frames stay slow (under ~32 a second).
   pace(dt) {
     this.slow = Math.max(0, this.slow + (dt > 0.031 ? 1 : -0.5));
@@ -73,7 +76,8 @@ export class Renderer {
     const dpr = Math.min(2, window.devicePixelRatio || 1) * (this.sharp ? 1 : this.quality);
     this.w = this.el.clientWidth; this.h = this.el.clientHeight; this.dpr = dpr;
     this.el.width = Math.round(this.w * dpr); this.el.height = Math.round(this.h * dpr);
-    this.light.width = Math.ceil(this.w / 3); this.light.height = Math.ceil(this.h / 3);
+    const soft = this.thrift ? 4.5 : 3; // the light has no edges to lose
+    this.light.width = Math.ceil(this.w / soft); this.light.height = Math.ceil(this.h / soft);
     this.bloom.width = Math.ceil(this.w / 14); this.bloom.height = Math.ceil(this.h / 14);
   }
 
@@ -105,8 +109,8 @@ export class Renderer {
   }
 
   // One agent's map in the current transform, s pixels to the metre.
-  remembered(ctx, agent, s, alpha = 1, now = performance.now() / 1000) {
-    const m = this.remember(agent, now), g = agent.grid;
+  remembered(ctx, agent, s, alpha = 1, now = performance.now() / 1000, rate = 6) {
+    const m = this.remember(agent, now, rate), g = agent.grid;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'low'; // 'high' cost 30 ms a frame without a GPU
     ctx.globalAlpha = alpha;
@@ -271,7 +275,7 @@ export class Renderer {
     ctx.drawImage(m.image, 0, 0, g.width * RES, g.height * RES);
     ctx.lineCap = 'round';
     ctx.strokeStyle = 'rgba(130,180,210,0.15)'; ctx.lineWidth = 1.2 / s;
-    if (d < 0.6) ctx.stroke(m.seams);
+    if (d < 0.6 && !this.thrift) ctx.stroke(m.seams);
     ctx.lineWidth = Math.max(0.018, 1.3 / s);
     const mend = this.healed < 1 ? 1 - this.healed : 0;
     if (d < 0.015) {
@@ -308,7 +312,7 @@ export class Renderer {
     const { light, walls, faces, tops } = this.shape(me);
     const lk = this.light.width / this.w;
     // Few guesses, drawn strongly: faint copies would band in 8-bit colour.
-    const some = ghosts.radius < 0.08 ? [ghosts[4], ghosts[12], ghosts[20]] : ghosts.filter((_, i) => i % 2 === 0);
+    const some = ghosts.radius < (this.thrift ? 0.16 : 0.08) ? [ghosts[4], ghosts[12], ghosts[20]] : ghosts.filter((_, i) => i % 2 === 0);
     lctx.setTransform(1, 0, 0, 1, 0, 0);
     lctx.globalCompositeOperation = 'source-over';
     lctx.globalAlpha = 1;
@@ -332,12 +336,14 @@ export class Renderer {
     lctx.globalAlpha = (1 / some.length) * lamp;
     each((p) => { lctx.fillStyle = floor[p.tint]; lctx.fill(light); });
     // Worn concrete: the light shows it, the dark does not.
-    if (!this.stone) this.stone = this._stone(lctx);
-    lctx.globalCompositeOperation = 'multiply'; lctx.globalAlpha = 1;
-    this.world(lctx, lk); lctx.scale(0.0125, 0.0125);
-    lctx.fillStyle = this.stone;
-    const span = 1.2 / 0.0125 / cam.s;
-    lctx.fillRect((cam.x / 0.0125) - this.w * span, (cam.y / 0.0125) - this.h * span, this.w * span * 2, this.h * span * 2);
+    if (!this.thrift) {
+      if (!this.stone) this.stone = this._stone(lctx);
+      lctx.globalCompositeOperation = 'multiply'; lctx.globalAlpha = 1;
+      this.world(lctx, lk); lctx.scale(0.0125, 0.0125);
+      lctx.fillStyle = this.stone;
+      const span = 1.2 / 0.0125 / cam.s;
+      lctx.fillRect((cam.x / 0.0125) - this.w * span, (cam.y / 0.0125) - this.h * span, this.w * span * 2, this.h * span * 2);
+    }
     lctx.globalCompositeOperation = 'lighter';
     lctx.globalAlpha = (0.95 / some.length) * lamp;
     each((p) => { lctx.fillStyle = face[p.tint]; lctx.fill(faces); });
@@ -349,19 +355,21 @@ export class Renderer {
     // The top edge of the wall, and bloom: the same light again, very small and
     // so very soft. Both are added here, where a pixel is nine times cheaper.
     lctx.lineCap = 'butt'; lctx.lineWidth = 2.6 / cam.s; lctx.globalAlpha = 1;
-    each((p) => { const [r, q, b] = TINTS[p.tint]; lctx.strokeStyle = `rgba(${r},${q},${b},${(1.3 / some.length) * lamp})`; lctx.stroke(tops); });
+    if (!this.thrift) each((p) => { const [r, q, b] = TINTS[p.tint]; lctx.strokeStyle = `rgba(${r},${q},${b},${(1.3 / some.length) * lamp})`; lctx.stroke(tops); });
     const { bctx, bloom } = this;
-    bctx.globalCompositeOperation = 'copy';
-    bctx.drawImage(this.light, 0, 0, bloom.width, bloom.height);
-    lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.globalAlpha = 0.26;
-    lctx.drawImage(bloom, 0, 0, this.light.width, this.light.height);
+    if (!this.thrift) {
+      bctx.globalCompositeOperation = 'copy';
+      bctx.drawImage(this.light, 0, 0, bloom.width, bloom.height);
+      lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.globalAlpha = 0.26;
+      lctx.drawImage(bloom, 0, 0, this.light.width, this.light.height);
+    }
     lctx.globalAlpha = 1;
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = 'lighter';
     ctx.drawImage(this.light, 0, 0, this.el.width, this.el.height);
     ctx.lineCap = 'round';
-    const few = ghosts.radius < 0.25 ? some : ghosts; // stacked copies need not all be drawn
+    const few = this.thrift || ghosts.radius < 0.25 ? some : ghosts; // stacked copies need not all be drawn
     const pass = (path, width, alpha) => {
       ctx.lineWidth = width / cam.s;
       for (const p of few) {
@@ -400,7 +408,7 @@ export class Renderer {
     if (scan && lamp > 0.3 && !this.calm) {
       const n = scan.ranges.length, from = this.turn;
       this.turn += (dt / SWEEP) * n;
-      for (let k = Math.ceil(from); k < this.turn; k++) {
+      for (let k = Math.ceil(from); k < this.turn; k += this.thrift ? 3 : 1) {
         const i = k % n, r = scan.ranges[i];
         if (!Number.isFinite(r)) continue;
         const p = ghosts[(k * 7) % GHOSTS], a = scan.angleMin + i * scan.angleInc + p.th;
@@ -477,8 +485,12 @@ export class Renderer {
     ctx.fillStyle = `rgba(5,7,10,${0.2 - 0.12 * wide})`; // it stands in its own light
     for (const p of ghosts) { at(p); ctx.beginPath(); ctx.roundRect(-0.19, -0.215, 0.38, 0.43, 0.08); ctx.fill(); }
     ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = (3 / GHOSTS) * (1 + 0.9 * wide);
-    for (const p of ghosts) { at(p); ctx.drawImage(dyed[p.tint], -0.46, -0.46, 0.92, 0.92); }
+    // The middle guess of each colour is drawn strongest, so that in doubt you
+    // see three robots, not a smear.
+    for (const [i, p] of ghosts.entries()) {
+      const lead = i % 8 === 4 ? 1 : 0;
+      ctx.globalAlpha = lead ? lerp(1 / 8, 0.8, apart) : lerp(1 / 8, 0.05 + 0.09 * wide, apart);
+      at(p); ctx.drawImage(dyed[p.tint], -0.46, -0.46, 0.92, 0.92); }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
   }
@@ -503,7 +515,7 @@ export class Renderer {
     const k = this.healed / 0.9, [x, y] = ghosts.mean;
     this.world(ctx, this.dpr);
     ctx.globalCompositeOperation = 'lighter';
-    ctx.lineWidth = 0.05 * (1 - k); ctx.strokeStyle = `rgba(214,236,250,${0.5 * (1 - k) ** 2})`;
+    ctx.lineWidth = 0.028 * (1 - k); ctx.strokeStyle = `rgba(214,236,250,${0.42 * (1 - k) ** 2})`;
     ctx.beginPath(); ctx.arc(x, y, 0.3 + 3.6 * (1 - (1 - k) ** 3), 0, TAU); ctx.stroke();
     ctx.globalCompositeOperation = 'source-over';
   }
@@ -695,12 +707,12 @@ export class Renderer {
     // Fit what it knows so far, easing as that grows.
     const [bx, by, bw, bh] = rival._box, fit = Math.min((w - 24) / bw, (h - 24) / bh, 60);
     const to = [bx + bw / 2, by + bh / 2, fit], v = rival._view || (rival._view = to.slice());
-    for (let q = 0; q < 3; q++) v[q] += (to[q] - v[q]) * (this.calm ? 1 : 0.06);
+    for (let q = 0; q < 3; q++) v[q] += (to[q] - v[q]) * (this.calm ? 1 : 0.2);
     const s = v[2];
     ctx.translate(w / 2, h / 2);
     ctx.scale(s, s);
     ctx.translate(-v[0], -v[1]);
-    this.remembered(ctx, rival, s, 1);
+    this.remembered(ctx, rival, s, 1, performance.now() / 1000, 3);
     ctx.fillStyle = 'rgba(255,196,107,0.85)';
     for (const c of rival._edges) ctx.fillRect((c % g.width) * RES, ((c / g.width) | 0) * RES, RES * 1.4, RES * 1.4);
     ctx.lineWidth = 1 / s;

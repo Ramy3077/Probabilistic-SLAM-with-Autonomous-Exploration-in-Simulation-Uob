@@ -100,6 +100,13 @@ export class Reveal {
       if (gap > 0.12) { ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 1.6 / s; ctx.beginPath(); ctx.moveTo(...me); ctx.lineTo(...real); ctx.stroke(); }
     }
     if (game.person && truth && !game.person.found) { ctx.fillStyle = `rgb(${WARM})`; ctx.beginPath(); ctx.arc(game.person.at[0], game.person.at[1], Math.max(0.16, 5 / s), 0, TAU); ctx.fill(); }
+    // Someone found walks a few steps behind the real you, to the end.
+    if (game.person?.found && agent === game.me && truth && i >= game.person.from) {
+      const p = trail[Math.max(game.person.from, i - 5)], q = Math.max(0.12, 5 / s), g = ctx.createRadialGradient(p[2], p[3], 0, p[2], p[3], q * 5);
+      g.addColorStop(0, `rgba(${WARM},0.6)`); g.addColorStop(1, `rgba(${WARM},0)`);
+      ctx.fillStyle = g; ctx.fillRect(p[2] - q * 5, p[3] - q * 5, q * 10, q * 10);
+      ctx.fillStyle = `rgb(${WARM})`; ctx.beginPath(); ctx.arc(p[2], p[3], q, 0, TAU); ctx.fill();
+    }
     // Two robots: a hollow one where you believed, a solid one where you were.
     const face = (a) => { let q = Math.min(n - 1, i + 1), p = Math.max(0, q - 3); while (p > 0 && Math.hypot(trail[q][a] - trail[p][a], trail[q][a + 1] - trail[p][a + 1]) < 0.12) p--; return Math.atan2(trail[q][a + 1] - trail[p][a + 1], trail[q][a] - trail[p][a]); };
     const size = Math.max(1, 26 / (0.45 * s)), r = 0.225 * size;

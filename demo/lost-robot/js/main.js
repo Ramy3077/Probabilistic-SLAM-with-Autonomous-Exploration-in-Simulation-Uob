@@ -28,6 +28,7 @@ const save = (() => {
 const RACE = { battery: 240, depth: 2 }; // sizes where the explorer takes about a minute
 let screen = 'title', game = null, pilot = null, run = null;
 let acc = 0, last = 0, reveal = null, said = new Set(), whisperUntil = 0, lowSaid = false, whisperKey = '';
+let rivalFrame = 0;
 let arrive = 0, leaving = 0; // s left of the way in, s since the end
 const ARRIVE = 1.7, STRIKE = 0.6, LEAVE = 1.5;
 
@@ -48,9 +49,10 @@ function start(next) {
   letter($('floor'), level.name);
   letter($('arriveName'), level.name);
   $('arriveNumber').textContent = run.kind === 'floor' ? `Floor ${run.index + 1} of ${LEVELS.length}` : run.kind === 'race' ? 'First to the door' : 'Endless';
-  arrive = ARRIVE; leaving = 0; $('arrive').className = 'arrive in';
+  arrive = ARRIVE; leaving = 0; $('hud').classList.remove('leaving'); $('arrive').className = 'arrive in';
   sound.event({ type: 'arrive' });
   $('rival').hidden = !game.rival;
+  $('hud').classList.toggle('race', !!game.rival);
   $('battery').hidden = !!game.rival; // a race is decided by the door
   $('battery').setAttribute('aria-valuemax', Math.round(level.battery));
   show('play');
@@ -164,9 +166,10 @@ function hud() {
     $('feelWord').textContent = { sure: 'Sure', unsure: 'Unsure', lost: 'Lost' }[game.feeling];
   }
   f.style.setProperty('--gap', Math.min(9, game.feeling === 'lost' ? 9 : game.me.filter.spread * 20).toFixed(1));
-  if (game.time > whisperUntil) $('whisper').classList.remove('show');
+  if (game.time > whisperUntil || game.dock > 0.05) $('whisper').classList.remove('show');
   if (game.rival) {
-    view.drawRival($('rivalView'), game.rival);
+    // Its panel changes slowly, so it need not cost every frame.
+    if (rivalFrame++ % 4 === 0) view.drawRival($('rivalView'), game.rival);
     const c = game.rival.brain.choice;
     const text = !c ? 'is looking around.' : c.door ? `has seen the door, ${c.cost.toFixed(1)} m away.`
       : `heads for the best unknown edge: ${c.size > 60 ? 'a big one' : c.size > 20 ? 'a middling one' : 'a small one'}, ${c.cost.toFixed(1)} m away.`;
@@ -198,6 +201,8 @@ function finish() {
   $('who').hidden = !game.rival;
   reveal = { at: 0, mode: 'both', who: 'me', told: false, tale: { me: new Reveal(game, game.me), rival: game.rival && new Reveal(game, game.rival) } };
   press('mode', 'both'); press('who', 'me'); names('me');
+  $('whisper').classList.remove('show');
+  $('hud').classList.add('leaving');
   leaving = 1e-6; // the frame loop takes it from here
 }
 
