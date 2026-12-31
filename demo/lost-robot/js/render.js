@@ -1,22 +1,34 @@
-// Everything on the canvas. The world is never drawn directly: walls, light
-// and robot are drawn once per sampled particle, at the pose that particle
-// believes in. When the filter is sure the copies stack into one white scene;
-// when it is not, they come apart and the colours with them.
-import { RES, CELL, ROBOT_RADIUS } from './world.js';
+// Everything on the canvas during play. The world is never drawn directly:
+// walls, light and robot are drawn once per sampled particle, at the pose that
+// particle believes in. When the filter is sure the copies stack into one
+// white scene; when it is not, they come apart and the colours with them.
+//
+// Nothing here may read body.pose, error or world.occ: the true building
+// appears only in reveal.js, after the floor has ended. Decoration (dust,
+// seams, texture) hangs on the robot's own map, so it cannot give it away.
+import { RES, CELL } from './world.js';
 import { detectFrontiers } from './explorer.js';
+import { Memory } from './memory.js';
+import { Robot } from './robot.js';
 import * as R from './rules.js';
 
 const GHOSTS = 24;
-const INK = '#05070a';
+export const INK = '#05070a';
 // Three tints that add up to a warm white where the copies agree.
 const TINTS = [[255, 92, 58], [96, 222, 128], [112, 138, 255]];
 const LAMP = [[255, 112, 62], [118, 200, 110], [96, 128, 190]]; // the same, warmer, for the floor
-const DOOR = '143, 240, 200';
-const WARM = '255, 170, 120';
+// Shares of each channel, so three stacked copies give back the true colour.
+const SPLIT = [[0.8, 0.2, 0.14], [0.12, 0.6, 0.24], [0.08, 0.2, 0.62]];
+const COLD = [128, 180, 212]; // remembered walls
+export const DOOR = '143, 240, 200';
+export const WARM = '255, 170, 120';
 const TAU = Math.PI * 2;
+const SIZE = 1.14; // the robot is drawn a little larger than it is
+const MOTES = 70, SWEEP = 1.5, KEEP = 2.6; // dust; s per turn of the laser; s a return glows
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const lerpAngle = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
 
 export class Renderer {
@@ -25,14 +37,30 @@ export class Renderer {
     this.ctx = el.getContext('2d', { alpha: false });
     this.light = canvas(8, 8);
     this.lctx = this.light.getContext('2d');
+    this.bloom = canvas(8, 8);
+    this.bctx = this.bloom.getContext('2d');
     this.calm = false; // reduced motion
     this.focus = [0.5, 0.5]; // where on the screen the robot sits
     this.axis = [1, 0];
     this.memory = new Map();
+    this.robot = new Robot();
+    this.skins = [0, 1, 2, 3].map(() => canvas(8, 8));
     this.quality = 1;
     this.slow = 0;
     this.sharp = false; // full resolution for still pictures
+    this.glow = TINTS.map(([r, g, b]) => this._spot(r, g, b));
+    this.mote = this._spot(255, 232, 196);
+    this.warm = this._spot(255, 206, 150);
+    this.reset();
     this.resize();
+  }
+
+  _spot(r, g, b) {
+    const c = canvas(32, 32), x = c.getContext('2d'), f = x.createRadialGradient(16, 16, 0, 16, 16, 16);
+    f.addColorStop(0, 'rgba(255,255,255,1)'); f.addColorStop(0.16, `rgba(${r},${g},${b},0.9)`);
+    f.addColorStop(0.45, `rgba(${r},${g},${b},0.2)`); f.addColorStop(1, `rgba(${r},${g},${b},0)`);
+    x.fillStyle = f; x.fillRect(0, 0, 32, 32);
+    return c;
   }
 
   // Trade sharpness for smoothness when frames stay slow (under ~32 a second).
@@ -46,69 +74,49 @@ export class Renderer {
     this.w = this.el.clientWidth; this.h = this.el.clientHeight; this.dpr = dpr;
     this.el.width = Math.round(this.w * dpr); this.el.height = Math.round(this.h * dpr);
     this.light.width = Math.ceil(this.w / 3); this.light.height = Math.ceil(this.h / 3);
+    this.bloom.width = Math.ceil(this.w / 14); this.bloom.height = Math.ceil(this.h / 14);
   }
 
-  reset() { this.cam = null; this.memory.clear(); }
+  reset() {
+    this.cam = null; this.memory.clear(); this.robot.reset();
+    this.returns = []; this.sweep = -Math.PI; this.turn = 0; this.doubt = 0; this.healed = 9; this.motes = null;
+    this.shake = 0; this.push = [0, 0]; this.lead = [0, 0]; this.sparks = [];
+  }
 
-  // --- one agent's map as an image, one pixel per 5 cm cell ---
-  mapImage(agent, style = 'memory') {
-    const g = agent.grid, key = style;
+  // --- things that happened ---
+  bump(game) {
+    this.robot.hit();
+    const th = game.me.pose[2], s = Math.sign(game.me.body.v) || 1;
+    this.shake = 1; this.push = [Math.cos(th) * s, Math.sin(th) * s];
+    if (this.calm) return;
+    const [x, y] = game.me.pose;
+    for (let i = 0; i < 16; i++) {
+      const a = th + (s < 0 ? Math.PI : 0) + (Math.random() - 0.5) * 2.2, u = 0.4 + Math.random() * 1.5;
+      this.sparks.push({ x: x + Math.cos(a) * 0.22, y: y + Math.sin(a) * 0.22, vx: -Math.cos(a) * u * 0.6 + (Math.random() - 0.5), vy: -Math.sin(a) * u * 0.6 + (Math.random() - 0.5), age: 0, life: 0.25 + Math.random() * 0.45 });
+    }
+  }
+
+  heal() { this.healed = 0; this.robot.cheer(); }
+
+  remember(agent, now, rate) {
     let m = this.memory.get(agent);
-    if (!m) this.memory.set(agent, m = {});
-    let e = m[key];
-    if (!e) {
-      const c = canvas(g.width, g.height), x = c.getContext('2d');
-      e = m[key] = { c, x, img: x.createImageData(g.width, g.height), version: -1 };
-    }
-    if (e.version !== g.version) {
-      e.version = g.version;
-      const d = e.img.data, L = g.logOdds;
-      for (let i = 0, p = 0; i < L.length; i++, p += 4) {
-        const l = L[i];
-        if (l > 0) {
-          d[p] = 138; d[p + 1] = 186; d[p + 2] = 214; d[p + 3] = 60 + 34 * Math.min(5, l);
-        } else if (l < 0) {
-          d[p] = 44; d[p + 1] = 72; d[p + 2] = 94; d[p + 3] = 18 * Math.min(5, -l);
-        } else d[p + 3] = 0;
-      }
-      e.x.putImageData(e.img, 0, 0);
-    }
-    return e.c;
+    if (!m) this.memory.set(agent, m = new Memory(agent.grid));
+    return m.update(now, rate);
   }
 
-  // The outline of the true walls, traced along the cell edges.
-  truthPath(world) {
-    if (world._path) return world._path;
-    const p = new Path2D(), { width: W, height: H } = world;
-    const seam = (horizontal, n, m, a, b) => {
-      for (let i = 0; i <= n; i++) {
-        let from = -1;
-        for (let j = 0; j <= m; j++) {
-          const edge = j < m && a(i, j) !== b(i, j);
-          if (edge && from < 0) from = j;
-          if (!edge && from >= 0) {
-            if (horizontal) { p.moveTo(from * RES, i * RES); p.lineTo(j * RES, i * RES); } else { p.moveTo(i * RES, from * RES); p.lineTo(i * RES, j * RES); }
-            from = -1;
-          }
-        }
-      }
-    };
-    const occ = (i, j) => i >= 0 && j >= 0 && i < H && j < W && world.occ[i * W + j] === 1;
-    seam(true, H, W, (i, j) => occ(i - 1, j), (i, j) => occ(i, j));
-    seam(false, W, H, (j, i) => occ(i, j - 1), (j, i) => occ(i, j));
-    return (world._path = p);
-  }
-
-  truthImage(world) {
-    if (!world._image) {
-      const c = canvas(world.width, world.height), x = c.getContext('2d'), img = x.createImageData(world.width, world.height);
-      for (let i = 0; i < world.occ.length; i++) {
-        if (world.occ[i]) img.data.set([255, 196, 107, 255], i * 4);
-      }
-      x.putImageData(img, 0, 0);
-      world._image = c;
-    }
-    return world._image;
+  // One agent's map in the current transform, s pixels to the metre.
+  remembered(ctx, agent, s, alpha = 1, now = performance.now() / 1000) {
+    const m = this.remember(agent, now), g = agent.grid;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'low'; // 'high' cost 30 ms a frame without a GPU
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(m.image, 0, 0, g.width * RES, g.height * RES);
+    ctx.strokeStyle = 'rgba(120,170,200,0.13)'; ctx.lineWidth = 1 / s;
+    ctx.stroke(m.seams);
+    ctx.lineCap = 'round'; ctx.strokeStyle = `rgb(${COLD})`; ctx.lineWidth = Math.max(0.02, 1.2 / s);
+    ctx.stroke(m.whole);
+    ctx.globalAlpha = 1;
+    return m;
   }
 
   // --- the sampled particles, drawn as "you could be here" ---
@@ -132,19 +140,26 @@ export class Renderer {
     out.sort((p, q) => p.k - q.k);
     out.forEach((g, i) => { g.tint = Math.min(2, Math.floor((i * 3) / GHOSTS)); });
     out.mean = [mx, my];
+    // How far each colour stands from the middle: this is what tears the map.
+    out.off = [0, 1, 2].map((k) => {
+      const mine = out.filter((g) => g.tint === k);
+      return [mine.reduce((a, g) => a + g.x - mx, 0) / mine.length, mine.reduce((a, g) => a + g.y - my, 0) / mine.length];
+    });
     out.radius = Math.max(...out.map((g) => Math.hypot(g.x - mx, g.y - my)));
     return out;
   }
 
-  // Laser polygon and wall segments in the robot's own frame.
+  // What the laser saw, in the robot's own frame: the lit floor, the wall
+  // faces rising behind it, and the line where they meet.
   shape(agent) {
     const { scan, range } = agent;
     if (agent._shapeFor === scan) return agent._shape;
-    const light = new Path2D(), walls = new Path2D();
+    const light = new Path2D(), walls = new Path2D(), faces = new Path2D(), tops = new Path2D();
     if (scan) {
       const { ranges, angleMin, angleInc } = scan;
       let px = 0, py = 0, had = false, first = true, step = 1;
       while (Number.isNaN(ranges[step])) step++;
+      const up = (x, y) => { const d = Math.hypot(x, y) || 1, k = 1 + (0.13 + 0.035 * d) / d; return [x * k, y * k]; };
       for (let k = 0; k <= ranges.length; k += step) {
         const r = ranges[k % ranges.length], hit = Number.isFinite(r);
         const a = angleMin + k * angleInc, d = hit ? r : range;
@@ -152,26 +167,40 @@ export class Renderer {
         if (first) light.moveTo(x, y); else light.lineTo(x, y);
         first = false;
         if (hit) {
-          if (had && Math.hypot(x - px, y - py) < 0.12 + d * angleInc * step * 3) { walls.moveTo(px, py); walls.lineTo(x, y); }
-          else { walls.moveTo(x, y); walls.lineTo(x + 0.01, y); }
+          if (had && Math.hypot(x - px, y - py) < 0.12 + d * angleInc * step * 3) {
+            walls.moveTo(px, py); walls.lineTo(x, y);
+            const [ax, ay] = up(px, py), [bx, by] = up(x, y);
+            faces.moveTo(px, py); faces.lineTo(x, y); faces.lineTo(bx, by); faces.lineTo(ax, ay); faces.closePath();
+            tops.moveTo(ax, ay); tops.lineTo(bx, by);
+          } else { walls.moveTo(x, y); walls.lineTo(x + 0.01, y); }
         }
         px = x; py = y; had = hit;
       }
       light.closePath();
     }
     agent._shapeFor = scan;
-    return (agent._shape = { light, walls });
+    return (agent._shape = { light, walls, faces, tops });
   }
 
-  camera(ghosts, dt) {
-    const base = Math.min(this.w / 6.6, this.h / 7.6, 128);
+  camera(ghosts, dt, game) {
+    const base = Math.min(this.w / 5.9, this.h / 6.9, 142);
     const room = Math.min(this.w, this.h) * 0.4;
-    const zoom = Math.min(base, room / (ghosts.radius + 0.6));
+    const v = game.me.body.v, th = game.me.pose[2], run = clamp((Math.abs(v) - R.WALK) / (R.RUN - R.WALK));
+    const zoom = Math.min(base * (1 - 0.1 * run), room / (ghosts.radius + 0.6));
+    // Looks a little ahead of where you are going, and is slower than you are.
+    const ahead = this.calm ? 0 : clamp(1 - ghosts.radius);
+    const lx = Math.cos(th) * v * 0.42 * ahead, ly = Math.sin(th) * v * 0.42 * ahead;
+    const kl = 1 - Math.exp(-dt * 2.4);
+    this.lead[0] += (lx - this.lead[0]) * kl; this.lead[1] += (ly - this.lead[1]) * kl;
     const [x, y] = ghosts.mean;
     if (!this.cam) this.cam = { x, y, s: zoom };
     const k = this.calm ? 1 : 1 - Math.exp(-dt * 7), kz = this.calm ? 1 : 1 - Math.exp(-dt * 2.2);
-    this.cam.x += (x - this.cam.x) * k; this.cam.y += (y - this.cam.y) * k;
+    this.cam.x += (x + this.lead[0] - this.cam.x) * k; this.cam.y += (y + this.lead[1] - this.cam.y) * k;
     this.cam.s += (zoom - this.cam.s) * kz;
+    this.shake = Math.max(0, this.shake - dt * 3.2);
+    if (this.calm) this.shake = 0;
+    const q = this.shake * this.shake * Math.cos((1 - this.shake) * 26) * 9;
+    this.midX = this.w * this.focus[0] - this.push[0] * q; this.midY = this.h * this.focus[1] - this.push[1] * q;
     return this.cam;
   }
 
@@ -183,110 +212,312 @@ export class Renderer {
   }
 
   // t: 0..1 between two ticks. now: seconds, for things that breathe.
-  draw(game, t, dt, now, stick = null) {
+  // scene: {heading, lamp: 0..1, gone: 0..1} for steering and for the fades.
+  draw(game, t, dt, now, stick = null, scene = {}) {
     const { ctx, lctx, dpr } = this, me = game.me;
-    this.midX = this.w * this.focus[0]; this.midY = this.h * this.focus[1];
     const ghosts = this.ghosts(me.filter, t);
-    const cam = this.camera(ghosts, dt);
+    const cam = this.camera(ghosts, dt, game);
+    this.robot.update(game, scene.heading, dt, this.calm);
     const low = game.battery / game.capacity;
-    const lamp = me.lamp * (game.flicker && !this.calm ? 0.55 + 0.45 * Math.abs(Math.sin(now * 23) * Math.sin(now * 9)) : 1);
+    const flick = game.flicker && !this.calm ? 0.55 + 0.45 * Math.abs(Math.sin(now * 23) * Math.sin(now * 9)) : 1;
+    const lamp = me.lamp * flick * (scene.lamp ?? 1);
+    // Doubt, eased, so that the world gives way and mends instead of snapping.
+    const want = me.plan ? 0 : game.feeling === 'lost' ? clamp(0.45 + me.filter.spread) : clamp((me.filter.spread - 0.07) / 0.5);
+    this.doubt += (want - this.doubt) * (this.calm ? 1 : 1 - Math.exp(-dt * (want > this.doubt ? 5 : 7)));
+    this.healed += dt;
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
     ctx.fillStyle = INK;
     ctx.fillRect(0, 0, this.el.width, this.el.height);
 
-    // What you remember: cold and soft.
-    this.world(ctx, dpr);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'low'; // 'high' cost 30 ms a frame without a GPU
-    const g = me.grid;
-    ctx.globalAlpha = 0.72;
-    ctx.drawImage(this.mapImage(me), 0, 0, g.width * RES, g.height * RES);
-    ctx.globalAlpha = 1;
+    this.recall(ctx, me, ghosts, now, dpr, (scene.lamp ?? 1) * 0.55 + 0.45);
     this.wetFloor(ctx, game, now);
-
-    // What you see: once per guess.
-    const { light, walls } = this.shape(me);
-    const lk = this.light.width / this.w;
-    // Few guesses, drawn strongly: faint copies would band in 8-bit colour.
-    const some = ghosts.radius < 0.03 ? [ghosts[4], ghosts[12], ghosts[20]] : ghosts.filter((_, i) => i % 2 === 0);
-    lctx.setTransform(1, 0, 0, 1, 0, 0);
-    lctx.globalCompositeOperation = 'source-over';
-    lctx.clearRect(0, 0, this.light.width, this.light.height);
-    lctx.globalCompositeOperation = 'lighter';
-    if (me.scan) {
-      const fills = LAMP.map(([r, q, b]) => {
-        const f = lctx.createRadialGradient(0, 0, 0.1, 0, 0, me.range);
-        f.addColorStop(0, `rgba(${r},${q},${b},1)`);
-        f.addColorStop(0.35, `rgba(${r},${q},${b},0.42)`);
-        f.addColorStop(1, `rgba(${r},${q},${b},0.03)`);
-        return f;
-      });
-      lctx.globalAlpha = (1 / some.length) * lamp;
-      for (const p of some) {
-        this.world(lctx, lk);
-        lctx.translate(p.x, p.y); lctx.rotate(p.th);
-        lctx.fillStyle = fills[p.tint];
-        lctx.fill(light);
-      }
-      // The glow around the walls is soft anyway, so it is drawn small too.
-      lctx.globalAlpha = 1; lctx.lineCap = 'round'; lctx.lineWidth = 9 / cam.s;
-      for (const p of some) {
-        this.world(lctx, lk);
-        lctx.translate(p.x, p.y); lctx.rotate(p.th);
-        const [r, q, b] = TINTS[p.tint];
-        lctx.strokeStyle = `rgba(${r},${q},${b},${(0.8 / some.length) * lamp})`;
-        lctx.stroke(walls);
-      }
-    }
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.drawImage(this.light, 0, 0, this.el.width, this.el.height);
-    if (me.scan) {
-      ctx.lineCap = 'round';
-      const few = ghosts.radius < 0.03 ? some : ghosts; // stacked copies need not all be drawn
-      const pass = (width, alpha) => {
-        ctx.lineWidth = width / cam.s;
-        for (const p of few) {
-          this.world(ctx, dpr);
-          ctx.translate(p.x, p.y); ctx.rotate(p.th);
-          const [r, q, b] = TINTS[p.tint];
-          ctx.strokeStyle = `rgba(${r},${q},${b},${alpha * lamp})`;
-          ctx.stroke(walls);
-        }
-      };
-      pass(2.2, 3 / few.length); // a third of them share a tint: 3 / n makes it exactly full;
-    }
+    this.lamplight(ctx, lctx, me, ghosts, cam, lamp, dpr);
+    this.echoes(ctx, me, ghosts, dt, lamp);
+    this.dust(ctx, me, ghosts, now, lamp);
 
     this.world(ctx, dpr);
     this.door(ctx, game, now);
     this.someone(ctx, game, now);
-
-    // You, once per guess.
-    ctx.globalCompositeOperation = 'lighter';
-    for (const p of ghosts) {
-      this.world(ctx, dpr);
-      ctx.translate(p.x, p.y); ctx.rotate(p.th);
-      const [r, q, b] = TINTS[p.tint];
-      ctx.fillStyle = ctx.strokeStyle = `rgba(${r},${q},${b},${3 / GHOSTS})`;
-      ctx.lineWidth = 0.035;
-      ctx.beginPath(); ctx.arc(0, 0, ROBOT_RADIUS * 0.86, 0, TAU); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0.15, 0); ctx.lineTo(-0.07, -0.09); ctx.lineTo(-0.07, 0.09); ctx.fill();
-    }
-    ctx.globalCompositeOperation = 'source-over';
+    this.you(ctx, ghosts, cam, now, dpr);
+    this.debris(ctx, dt);
+    this.mend(ctx, ghosts);
     this.knock(ctx, game, ghosts);
     this.pointer(ctx, game, dpr);
 
     // The dark closes in as the battery runs down.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const close = low < 0.25 ? 1 - low / 0.25 : 0;
+    const close = low < 0.25 && !game.rival ? 1 - low / 0.25 : 0;
+    const beat = close && !this.calm ? 0.03 * Math.pow(Math.max(0, Math.sin(now * (3 + 3 * close))), 8) : 0;
     const rad = Math.hypot(this.w, this.h) / 2;
-    const v = ctx.createRadialGradient(this.midX, this.midY, rad * (0.42 - 0.2 * close), this.midX, this.midY, rad * (1.02 - 0.3 * close));
+    const v = ctx.createRadialGradient(this.midX, this.midY, rad * (0.42 - 0.2 * close + beat), this.midX, this.midY, rad * (1.02 - 0.3 * close + beat));
     v.addColorStop(0, 'rgba(5,7,10,0)'); v.addColorStop(1, 'rgba(5,7,10,0.96)');
     ctx.fillStyle = v; ctx.fillRect(0, 0, this.w, this.h);
     this.grain(ctx, now);
     if (stick) this.stick(ctx, stick);
+    if (scene.gone > 0) this.leave(ctx, game, scene.gone);
+  }
+
+  // What you remember: cold, drafted, and only as whole as you are sure. In
+  // doubt it parts into the same three colours, by how far the guesses really
+  // stand apart, and the walls come loose in plates.
+  recall(ctx, me, ghosts, now, dpr, dim) {
+    const m = this.remember(me, now), g = me.grid, d = this.doubt, s = this.cam.s * dpr;
+    this.world(ctx, dpr);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low';
+    ctx.globalAlpha = dim * (1 - 0.35 * d);
+    ctx.drawImage(m.image, 0, 0, g.width * RES, g.height * RES);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(130,180,210,0.15)'; ctx.lineWidth = 1.2 / s;
+    if (d < 0.6) ctx.stroke(m.seams);
+    ctx.lineWidth = Math.max(0.018, 1.3 / s);
+    const mend = this.healed < 1 ? 1 - this.healed : 0;
+    if (d < 0.015) {
+      ctx.globalAlpha = dim * Math.min(1, 0.72 + 0.28 * mend);
+      ctx.strokeStyle = `rgb(${COLD.map((c) => Math.round(c + (255 - c) * mend * 0.6))})`;
+      ctx.stroke(m.whole);
+      ctx.globalAlpha = 1;
+      return;
+    }
+    const seen = [this.w / this.cam.s / 2 + 1.5, this.h / this.cam.s / 2 + 1.5], near = m.plates.filter((p) => Math.abs(p.x - this.cam.x) < seen[0] * 1.5 && Math.abs(p.y - this.cam.y) < seen[1] * 1.5);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = dim * 0.85;
+    for (let k = 0; k < 3; k++) {
+      let [ox, oy] = ghosts.off[k];
+      const len = Math.hypot(ox, oy), cap = Math.min(len, 0.3) / (len || 1);
+      ox *= cap; oy *= cap;
+      ctx.strokeStyle = `rgb(${COLD.map((c, i) => Math.min(255, Math.round(c * SPLIT[k][i] * 1.5)))})`;
+      for (const p of near) {
+        const drift = this.calm ? 0 : Math.sin(now * (0.9 + 0.5 * p.w) + p.u * 9) * 0.3;
+        this.world(ctx, dpr);
+        ctx.translate(p.x + ox + (p.u + drift) * d * 0.16, p.y + oy + (p.v - drift) * d * 0.16);
+        ctx.rotate((p.w + drift * 0.5) * d * 0.13);
+        ctx.translate(-p.x, -p.y);
+        ctx.stroke(p.path);
+      }
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    this.world(ctx, dpr);
+  }
+
+  // What you see: once per guess.
+  lamplight(ctx, lctx, me, ghosts, cam, lamp, dpr) {
+    const { light, walls, faces, tops } = this.shape(me);
+    const lk = this.light.width / this.w;
+    // Few guesses, drawn strongly: faint copies would band in 8-bit colour.
+    const some = ghosts.radius < 0.08 ? [ghosts[4], ghosts[12], ghosts[20]] : ghosts.filter((_, i) => i % 2 === 0);
+    lctx.setTransform(1, 0, 0, 1, 0, 0);
+    lctx.globalCompositeOperation = 'source-over';
+    lctx.globalAlpha = 1;
+    lctx.fillStyle = '#000';
+    lctx.fillRect(0, 0, this.light.width, this.light.height);
+    if (!me.scan || lamp < 0.01) return;
+    lctx.globalCompositeOperation = 'lighter';
+    const beam = (stops) => LAMP.map(([r, q, b]) => {
+      const f = lctx.createRadialGradient(0, 0, 0.1, 0, 0, me.range * 1.05);
+      for (const [at, a] of stops) f.addColorStop(at, `rgba(${r},${q},${b},${a})`);
+      return f;
+    });
+    const floor = beam([[0, 0.95], [0.3, 0.44], [0.7, 0.16], [1, 0.02]]), face = beam([[0, 0.62], [0.4, 0.42], [1, 0.1]]);
+    const each = (paint) => {
+      for (const p of some) {
+        this.world(lctx, lk);
+        lctx.translate(p.x, p.y); lctx.rotate(p.th);
+        paint(p);
+      }
+    };
+    lctx.globalAlpha = (1 / some.length) * lamp;
+    each((p) => { lctx.fillStyle = floor[p.tint]; lctx.fill(light); });
+    // Worn concrete: the light shows it, the dark does not.
+    if (!this.stone) this.stone = this._stone(lctx);
+    lctx.globalCompositeOperation = 'multiply'; lctx.globalAlpha = 1;
+    this.world(lctx, lk); lctx.scale(0.0125, 0.0125);
+    lctx.fillStyle = this.stone;
+    const span = 1.2 / 0.0125 / cam.s;
+    lctx.fillRect((cam.x / 0.0125) - this.w * span, (cam.y / 0.0125) - this.h * span, this.w * span * 2, this.h * span * 2);
+    lctx.globalCompositeOperation = 'lighter';
+    lctx.globalAlpha = (0.95 / some.length) * lamp;
+    each((p) => { lctx.fillStyle = face[p.tint]; lctx.fill(faces); });
+    // The glow around the walls is soft anyway, so it is drawn small too.
+    lctx.lineCap = 'round'; lctx.lineWidth = 7 / cam.s;
+    each((p) => { const [r, q, b] = TINTS[p.tint]; lctx.strokeStyle = `rgba(${r},${q},${b},0.3)`; lctx.stroke(walls); });
+    lctx.globalAlpha = 1;
+
+    // The top edge of the wall, and bloom: the same light again, very small and
+    // so very soft. Both are added here, where a pixel is nine times cheaper.
+    lctx.lineCap = 'butt'; lctx.lineWidth = 2.6 / cam.s; lctx.globalAlpha = 1;
+    each((p) => { const [r, q, b] = TINTS[p.tint]; lctx.strokeStyle = `rgba(${r},${q},${b},${(1.3 / some.length) * lamp})`; lctx.stroke(tops); });
+    const { bctx, bloom } = this;
+    bctx.globalCompositeOperation = 'copy';
+    bctx.drawImage(this.light, 0, 0, bloom.width, bloom.height);
+    lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.globalAlpha = 0.26;
+    lctx.drawImage(bloom, 0, 0, this.light.width, this.light.height);
+    lctx.globalAlpha = 1;
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.drawImage(this.light, 0, 0, this.el.width, this.el.height);
+    ctx.lineCap = 'round';
+    const few = ghosts.radius < 0.25 ? some : ghosts; // stacked copies need not all be drawn
+    const pass = (path, width, alpha) => {
+      ctx.lineWidth = width / cam.s;
+      for (const p of few) {
+        this.world(ctx, dpr);
+        ctx.translate(p.x, p.y); ctx.rotate(p.th);
+        const [r, q, b] = TINTS[p.tint];
+        ctx.strokeStyle = `rgba(${r},${q},${b},${alpha * lamp})`;
+        ctx.stroke(path);
+      }
+    };
+    pass(walls, 2, 3 / few.length); // a third of them share a tint: 3 / n makes it exactly full
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  _stone(ctx) {
+    const n = 256, c = canvas(n, n), x = c.getContext('2d'), img = x.createImageData(n, n), v = new Float32Array(n * n);
+    // Value noise that wraps, in four sizes.
+    for (const [cells, amp] of [[4, 40], [8, 34], [32, 26], [128, 24]]) {
+      const g = Array.from({ length: cells * cells }, Math.random), k = cells / n;
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+        const a = i * k, b = j * k, i0 = a | 0, j0 = b | 0, u = a - i0, w = b - j0, i1 = (i0 + 1) % cells, j1 = (j0 + 1) % cells;
+        v[i * n + j] += amp * lerp(lerp(g[i0 * cells + j0], g[i0 * cells + j1], w), lerp(g[i1 * cells + j0], g[i1 * cells + j1], w), u);
+      }
+    }
+    for (let q = 0; q < n * n; q++) { const s = 136 + v[q]; img.data.set([s, s * 0.99, s * 0.97, 255], q * 4); }
+    x.putImageData(img, 0, 0);
+    x.strokeStyle = 'rgba(40,34,28,0.55)'; x.lineWidth = 1.6; // slab joints, every 0.8 m
+    for (let q = 0; q < n; q += 64) { x.beginPath(); x.moveTo(0, q); x.lineTo(n, q); x.stroke(); for (let r = 0; r < n; r += 64) if (((q + r) / 64) % 2 === 0) { x.beginPath(); x.moveTo(r, q); x.lineTo(r, q + 64); x.stroke(); } }
+    return ctx.createPattern(c, 'repeat');
+  }
+
+  // Laser returns. A beam turns; where it met a wall a point blooms, then cools
+  // and fades, at the place one of the guesses would put it.
+  echoes(ctx, me, ghosts, dt, lamp) {
+    const list = this.returns, { scan } = me;
+    if (scan && lamp > 0.3 && !this.calm) {
+      const n = scan.ranges.length, from = this.turn;
+      this.turn += (dt / SWEEP) * n;
+      for (let k = Math.ceil(from); k < this.turn; k++) {
+        const i = k % n, r = scan.ranges[i];
+        if (!Number.isFinite(r)) continue;
+        const p = ghosts[(k * 7) % GHOSTS], a = scan.angleMin + i * scan.angleInc + p.th;
+        list.push({ x: p.x + r * Math.cos(a), y: p.y + r * Math.sin(a), k: ghosts.radius < 0.12 ? 3 : p.tint, age: 0, far: clamp(r / 1.3, 0.25) });
+      }
+    }
+    this.world(ctx, this.dpr);
+    ctx.globalCompositeOperation = 'lighter';
+    let keep = 0;
+    for (const e of list) {
+      e.age += dt;
+      if (e.age > KEEP) continue;
+      list[keep++] = e;
+      const pop = Math.max(0, 1 - e.age / 0.22), s = (0.075 + 0.2 * pop) * (0.5 + 0.5 * e.far);
+      ctx.globalAlpha = e.far * Math.min(1, 0.95 * (1 - e.age / KEEP) ** 1.7 + pop);
+      // Close walls catch many beams in one spot, so each counts for less.
+      ctx.drawImage(this.glow[e.k] || this.warm, e.x - s, e.y - s, s * 2, s * 2);
+    }
+    list.length = keep;
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  // Dust, visible only where the scan says the light gets to.
+  dust(ctx, me, ghosts, now, lamp) {
+    const { scan } = me;
+    if (!scan || lamp < 0.05) return;
+    if (!this.motes) this.motes = Array.from({ length: MOTES }, () => ({ x: Math.random() * 8, y: Math.random() * 8, z: Math.random(), a: Math.random() * TAU }));
+    const [mx, my] = ghosts.mean, th = me.pose[2], n = scan.ranges.length;
+    this.world(ctx, this.dpr);
+    ctx.globalCompositeOperation = 'lighter';
+    for (const m of this.motes) {
+      const u = this.calm ? 0 : now * 0.05;
+      const fold = (v) => ((v % 8) + 8) % 8 - 4;
+      const dx = fold(m.x + u * Math.cos(m.a) + 0.07 * Math.sin(u * 6 + m.a) - mx), dy = fold(m.y + u * Math.sin(m.a) - my);
+      const d = Math.hypot(dx, dy);
+      if (d > me.range || d < 0.3) continue;
+      let k = Math.round((Math.atan2(dy, dx) - th - scan.angleMin) / scan.angleInc);
+      k = ((k % n) + n) % n;
+      let r = scan.ranges[k];
+      for (let q = 1; Number.isNaN(r) && q < 6; q++) r = scan.ranges[(k + n - q) % n];
+      if (d > (Number.isFinite(r) ? r : me.range) - 0.05) continue;
+      const twinkle = this.calm ? 0.7 : 0.6 + 0.4 * Math.sin(now * 1.7 + m.a * 5);
+      ctx.globalAlpha = clamp((1 - d / me.range) * 0.85 * twinkle * lamp * (0.3 + 0.7 * m.z));
+      const s = 0.012 + 0.026 * m.z * m.z;
+      ctx.drawImage(this.mote, mx + dx - s, my + dy - s, s * 2, s * 2);
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  // You, once per guess: one drawing, dyed three ways.
+  you(ctx, ghosts, cam, now, dpr) {
+    const px = Math.ceil(0.92 * SIZE * cam.s * dpr), [base, ...dyed] = this.skins;
+    if (px < 2) return;
+    if (base.width !== px) for (const c of this.skins) c.width = c.height = px;
+    const b = base.getContext('2d');
+    b.setTransform(1, 0, 0, 1, 0, 0); b.clearRect(0, 0, px, px);
+    b.setTransform(px / 0.92, 0, 0, px / 0.92, px / 2, px / 2);
+    this.robot.draw(b, now, this.calm);
+    if (ghosts.radius > 0.07) dyed.forEach((c, k) => {
+      const x = c.getContext('2d');
+      x.globalCompositeOperation = 'copy'; x.drawImage(base, 0, 0);
+      x.globalCompositeOperation = 'multiply'; x.fillStyle = `rgb(${SPLIT[k].map((v) => Math.min(255, Math.round(v * 280)))})`; x.fillRect(0, 0, px, px);
+      x.globalCompositeOperation = 'destination-in'; x.drawImage(base, 0, 0);
+    });
+    // Guesses a few centimetres apart are drawn as one robot: less than that is
+    // not doubt, only blur. From 20 cm they stand exactly where they are.
+    const apart = clamp((ghosts.radius - 0.07) / 0.13), [mx, my] = ghosts.mean, th = ghosts[GHOSTS >> 1].th;
+    const at = (p) => { this.world(ctx, dpr); ctx.translate(lerp(mx, p.x, apart), lerp(my, p.y, apart)); ctx.rotate(lerpAngle(th, p.th, apart)); ctx.scale(SIZE, SIZE); };
+    if (!apart) { at(ghosts[0]); ctx.globalCompositeOperation = 'source-over'; ctx.drawImage(base, -0.46, -0.46, 0.92, 0.92); return; }
+    const wide = clamp(ghosts.radius / 0.4);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = `rgba(5,7,10,${0.2 - 0.12 * wide})`; // it stands in its own light
+    for (const p of ghosts) { at(p); ctx.beginPath(); ctx.roundRect(-0.19, -0.215, 0.38, 0.43, 0.08); ctx.fill(); }
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = (3 / GHOSTS) * (1 + 0.9 * wide);
+    for (const p of ghosts) { at(p); ctx.drawImage(dyed[p.tint], -0.46, -0.46, 0.92, 0.92); }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  debris(ctx, dt) {
+    if (!this.sparks.length) return;
+    this.world(ctx, this.dpr);
+    ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round'; ctx.lineWidth = 0.018;
+    this.sparks = this.sparks.filter((s) => (s.age += dt) < s.life);
+    for (const s of this.sparks) {
+      const k = Math.exp(-dt * 5);
+      s.x += s.vx * dt; s.y += s.vy * dt; s.vx *= k; s.vy *= k;
+      ctx.strokeStyle = `rgba(255,214,160,${1 - s.age / s.life})`;
+      ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(s.x - s.vx * 0.05, s.y - s.vy * 0.05); ctx.stroke();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  // Certainty returning: a ring that runs out through the map.
+  mend(ctx, ghosts) {
+    if (this.healed > 0.9 || this.calm) return;
+    const k = this.healed / 0.9, [x, y] = ghosts.mean;
+    this.world(ctx, this.dpr);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineWidth = 0.05 * (1 - k); ctx.strokeStyle = `rgba(214,236,250,${0.5 * (1 - k) ** 2})`;
+    ctx.beginPath(); ctx.arc(x, y, 0.3 + 3.6 * (1 - (1 - k) ** 3), 0, TAU); ctx.stroke();
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  // The last second: a won door floods the screen, a dead battery empties it.
+  leave(ctx, game, k) {
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    if (game.state === 'won' && game.me.exit) {
+      const [x, y] = this.toScreen(...game.me.exit), far = Math.hypot(this.w, this.h), e = k * k * (3 - 2 * k);
+      const f = ctx.createRadialGradient(x, y, 0, x, y, Math.max(1, far * (0.05 + 1.1 * e)));
+      f.addColorStop(0, `rgba(232,255,246,${Math.min(1, e * 1.6)})`); f.addColorStop(0.55, `rgba(${DOOR},${0.75 * e})`); f.addColorStop(1, `rgba(${DOOR},0)`);
+      ctx.fillStyle = f; ctx.fillRect(0, 0, this.w, this.h);
+    }
+    ctx.fillStyle = `rgba(5,7,10,${clamp((k - 0.7) / 0.3)})`; ctx.fillRect(0, 0, this.w, this.h);
   }
 
   // Fine noise over everything: hides banding, and the dark stops looking flat.
@@ -306,63 +537,95 @@ export class Renderer {
   }
 
   wetFloor(ctx, game, now) {
-    ctx.lineWidth = 0.022;
-    ctx.strokeStyle = 'rgba(120, 190, 230, 0.42)';
+    ctx.lineCap = 'round';
     for (const w of game.wet) {
       if (!w.belief) continue;
-      const [x, y] = w.belief, s = CELL * 0.36;
-      ctx.beginPath();
-      for (let k = -2; k <= 2; k++) {
-        for (let q = 0; q <= 12; q++) {
-          const a = -s + (2 * s * q) / 12, b = k * 0.23 + 0.035 * Math.sin(q * 1.3 + k * 2 + (this.calm ? 0 : now * 1.3));
-          if (q) ctx.lineTo(x + a, y + b); else ctx.moveTo(x + a, y + b);
-        }
+      const [x, y] = w.belief, s = CELL * 0.4;
+      const f = ctx.createRadialGradient(x, y, 0.1, x, y, s * 1.35);
+      f.addColorStop(0, 'rgba(58,120,160,0.4)'); f.addColorStop(0.7, 'rgba(58,120,160,0.2)'); f.addColorStop(1, 'rgba(58,120,160,0)');
+      ctx.fillStyle = f; ctx.fillRect(x - s * 1.35, y - s * 1.35, s * 2.7, s * 2.7);
+      // Short broken ripples, so wet reads as wet without its colour.
+      for (let k = -2; k <= 2; k++) for (let q = 0; q < 3; q++) {
+        const u = this.calm ? 0 : Math.sin(now * 0.9 + k * 2.1 + q * 1.7);
+        const a = x - s + (q + 0.5 + 0.18 * Math.sin(k * 5 + q * 3)) * (2 * s) / 3, b = y + k * 0.24, len = 0.13 + 0.035 * u;
+        ctx.lineWidth = 0.02; ctx.strokeStyle = `rgba(150,214,246,${0.42 + 0.2 * u})`;
+        ctx.beginPath(); ctx.moveTo(a - len, b); ctx.quadraticCurveTo(a - len / 2, b - 0.05, a, b); ctx.quadraticCurveTo(a + len / 2, b + 0.05, a + len, b); ctx.stroke();
       }
-      ctx.stroke();
     }
   }
 
   door(ctx, game, now) {
     const at = game.me.exit;
     if (!at) return;
-    const open = !game.needsPerson, seen = game.me.exitSeen;
+    const open = !game.needsPerson, seen = game.me.exitSeen, dock = clamp(game.dock);
     const breathe = this.calm ? 0.8 : 0.75 + 0.25 * Math.sin(now * 2);
+    ctx.save();
+    ctx.translate(at[0], at[1]);
     ctx.globalCompositeOperation = 'lighter';
-    const glow = ctx.createRadialGradient(at[0], at[1], 0.05, at[0], at[1], 1.5);
-    glow.addColorStop(0, `rgba(${DOOR},${(seen ? 0.3 : 0.12) * breathe * (open ? 1 : 0.5)})`);
+    const reach = 1.5 + 0.7 * dock, glow = ctx.createRadialGradient(0, 0, 0.05, 0, 0, reach);
+    glow.addColorStop(0, `rgba(${DOOR},${((seen ? 0.34 : 0.13) * breathe + 0.4 * dock) * (open ? 1 : 0.45)})`);
     glow.addColorStop(1, `rgba(${DOOR},0)`);
     ctx.fillStyle = glow;
-    ctx.beginPath(); ctx.arc(at[0], at[1], 1.5, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(0, 0, reach, 0, TAU); ctx.fill();
     ctx.globalCompositeOperation = 'source-over';
-    // The ring is dashed while only remembered, solid while seen.
-    ctx.lineWidth = 0.03;
-    ctx.strokeStyle = `rgba(${DOOR},${open ? 0.75 : 0.35})`;
+    ctx.lineCap = 'butt';
+    // The ring you have to be inside: dashed while only remembered, solid while seen.
+    ctx.lineWidth = 0.028;
+    ctx.strokeStyle = `rgba(${DOOR},${open ? 0.85 : 0.35})`;
     ctx.setLineDash(seen ? [] : [0.12, 0.1]);
-    ctx.beginPath(); ctx.arc(at[0], at[1], R.RING, 0, TAU); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, R.RING, 0, TAU); ctx.stroke();
     ctx.setLineDash([]);
-    if (!open) return;
-    // How much of you is inside, then the lock turning.
-    ctx.lineWidth = 0.075;
-    ctx.strokeStyle = `rgba(${DOOR},0.55)`;
-    if (game.inside > 0.01) { ctx.beginPath(); ctx.arc(at[0], at[1], R.RING + 0.09, -Math.PI / 2, -Math.PI / 2 + TAU * Math.min(1, game.inside)); ctx.stroke(); }
-    if (game.dock > 0) {
-      ctx.fillStyle = `rgba(${DOOR},${0.55 * game.dock})`;
-      ctx.beginPath(); ctx.arc(at[0], at[1], R.RING * Math.min(1, game.dock), 0, TAU); ctx.fill();
+    if (!open) { // shut: barred
+      ctx.beginPath(); for (const u of [-0.25, 0, 0.25]) { const h = Math.sqrt(R.RING ** 2 - u * u); ctx.moveTo(u, -h); ctx.lineTo(u, h); } ctx.stroke();
+      ctx.restore(); return;
     }
+    // A dial of ticks: one for each twentieth of your guesses that is inside.
+    // The long tick is how many it takes.
+    const turn = -Math.PI / 2 + (this.calm ? 0 : dock * 0.9);
+    for (let k = 0; k < 20; k++) {
+      const on = (k + 0.5) / 20 < game.inside, need = k === Math.round(R.RING_SHARE * 20) - 1, a = turn + (k + 0.5) * (TAU / 20);
+      ctx.lineWidth = on ? 0.05 : 0.018;
+      ctx.strokeStyle = `rgba(${DOOR},${on ? 0.95 : 0.35})`;
+      const r0 = R.RING + 0.06, r1 = r0 + (need ? 0.2 : on ? 0.1 : 0.07);
+      ctx.beginPath(); ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0); ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1); ctx.stroke();
+    }
+    // Then it opens like an iris.
+    if (dock > 0) { ctx.fillStyle = `rgba(${DOOR},${0.25 + 0.5 * dock})`; ctx.beginPath(); ctx.arc(0, 0, R.RING, 0, TAU); ctx.arc(0, 0, R.RING * (1 - dock), 0, TAU, true); ctx.fill(); }
+    ctx.restore();
   }
 
+  // The person you came for: from above, in a coat, holding a lantern.
   someone(ctx, game, now) {
     const p = game.person;
     if (!p || !p.belief || (!p.seen && !p.found)) return;
-    const [x, y] = p.belief, beat = this.calm ? 0.5 : Math.pow(Math.abs(Math.sin(now * 2.4)), 6);
+    const [x, y] = p.belief, was = this.stood || [x, y], step = Math.hypot(x - was[0], y - was[1]);
+    const to = p.found && step > 0.004 ? Math.atan2(y - was[1], x - was[0]) : Math.atan2(game.me.pose[1] - y, game.me.pose[0] - x);
+    this.stood = [x, y]; this.face = lerpAngle(this.face ?? to, to, 0.12);
+    this.gait = (this.gait || 0) + step * 9;
+    const beat = this.calm ? 0.5 : 0.5 + 0.5 * Math.sin(now * 5.3) * Math.sin(now * 3.1), sway = this.calm ? 0 : Math.sin(this.gait) * 0.035;
+    ctx.save();
+    ctx.translate(x, y); ctx.rotate(this.face); ctx.scale(1.25, 1.25);
     ctx.globalCompositeOperation = 'lighter';
-    const g = ctx.createRadialGradient(x, y, 0.02, x, y, 0.8 + 0.25 * beat);
-    g.addColorStop(0, `rgba(${WARM},0.55)`); g.addColorStop(1, `rgba(${WARM},0)`);
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, 1.1, 0, TAU); ctx.fill();
+    const g = ctx.createRadialGradient(0.12, 0.12, 0.02, 0.12, 0.12, 0.95 + 0.12 * beat);
+    g.addColorStop(0, `rgba(${WARM},0.8)`); g.addColorStop(0.35, `rgba(${WARM},0.2)`); g.addColorStop(1, `rgba(${WARM},0)`);
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0.12, 0.12, 1.1, 0, TAU); ctx.fill();
     ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = `rgb(${WARM})`;
-    ctx.beginPath(); ctx.arc(x, y - 0.07, 0.075, 0, TAU); ctx.fill();
-    ctx.beginPath(); ctx.arc(x, y + 0.14, 0.12, Math.PI, 0); ctx.fill();
+    // Boots, coat, hood, and a face to look back at you.
+    ctx.fillStyle = '#4a3128';
+    for (const f of [-1, 1]) { ctx.beginPath(); ctx.ellipse(0.03 + sway * 2.2 * f, f * 0.075, 0.075, 0.042, 0, 0, TAU); ctx.fill(); }
+    const coat = ctx.createLinearGradient(-0.16, 0, 0.14, 0);
+    coat.addColorStop(0, '#7d3526'); coat.addColorStop(1, '#e07a4c');
+    ctx.fillStyle = coat; ctx.beginPath(); ctx.roundRect(-0.13, -0.165, 0.24, 0.33, [0.1, 0.08, 0.08, 0.1]); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,222,196,0.8)'; ctx.lineWidth = 0.01; ctx.stroke();
+    ctx.fillStyle = '#ffc79c';
+    ctx.beginPath(); ctx.arc(0.12 + sway, 0.135, 0.032, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#a8482f'; ctx.beginPath(); ctx.arc(-0.005, 0, 0.115, 0, TAU); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ffdcc0'; ctx.beginPath(); ctx.ellipse(0.04, 0, 0.066, 0.082, 0, 0, TAU); ctx.fill();
+    const shut = !this.calm && (now * 0.31) % 1 < 0.03;
+    ctx.fillStyle = '#2b1c1a';
+    for (const f of [-1, 1]) { ctx.beginPath(); ctx.ellipse(0.056, f * 0.034, shut ? 0.003 : 0.014, 0.011, 0, 0, TAU); ctx.fill(); }
+    ctx.fillStyle = '#fff3d6'; ctx.beginPath(); ctx.arc(0.17 + sway, 0.15, 0.034, 0, TAU); ctx.fill();
+    ctx.restore();
   }
 
   // Knocking: arcs on the side of you the sound came from.
@@ -437,7 +700,7 @@ export class Renderer {
     ctx.translate(w / 2, h / 2);
     ctx.scale(s, s);
     ctx.translate(-v[0], -v[1]);
-    ctx.drawImage(this.mapImage(rival), 0, 0, g.width * RES, g.height * RES);
+    this.remembered(ctx, rival, s, 1);
     ctx.fillStyle = 'rgba(255,196,107,0.85)';
     for (const c of rival._edges) ctx.fillRect((c % g.width) * RES, ((c / g.width) | 0) * RES, RES * 1.4, RES * 1.4);
     ctx.lineWidth = 1 / s;
@@ -466,45 +729,5 @@ export class Renderer {
     if (rival.exit) { ctx.strokeStyle = `rgb(${DOOR})`; ctx.beginPath(); ctx.arc(rival.exit[0], rival.exit[1], R.RING, 0, TAU); ctx.stroke(); }
     ctx.fillStyle = '#fff';
     ctx.beginPath(); ctx.arc(rival.pose[0], rival.pose[1], 3.2 / s, 0, TAU); ctx.fill();
-  }
-
-  // The reveal: the building as it is over the building you believed in.
-  // mode: 'mine' | 'both' | 'true'; k: 0..1 how far the reveal has run.
-  drawReveal(game, agent, mode, k, box) {
-    const { ctx, dpr } = this, world = game.world;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
-    ctx.fillStyle = INK; ctx.fillRect(0, 0, this.el.width, this.el.height);
-    const W = world.width * RES, H = world.height * RES;
-    const s = Math.min(box.w / W, box.h / H, 110);
-    const ox = box.x + (box.w - W * s) / 2, oy = box.y + (box.h - H * s) / 2;
-    ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * ox, dpr * oy);
-    ctx.imageSmoothingEnabled = true;
-    const mine = mode !== 'true', truth = mode !== 'mine', n = agent.trail.length;
-    if (mine) { ctx.globalAlpha = 1; ctx.drawImage(this.mapImage(agent), 0, 0, W, H); }
-    if (truth) { 
-      const show = Math.min(1, k * 1.6);
-      ctx.globalAlpha = (mode === 'both' ? 0.16 : 0.5) * show; ctx.drawImage(this.truthImage(world), 0, 0, W, H);
-      ctx.globalAlpha = 0.95 * show; ctx.strokeStyle = 'rgb(255,196,107)'; ctx.lineWidth = 1.5 / s; ctx.stroke(this.truthPath(world));
-    }
-    ctx.globalAlpha = 1;
-    const upto = Math.max(1, Math.floor(n * Math.min(1, k * 1.1)));
-    const line = (a, color, dash) => {
-      ctx.strokeStyle = color; ctx.lineWidth = 2 / s; ctx.lineJoin = 'round'; ctx.setLineDash(dash.map((d) => d / s));
-      ctx.beginPath();
-      for (let i = 0; i < upto; i++) { const p = agent.trail[i]; if (i) ctx.lineTo(p[a], p[a + 1]); else ctx.moveTo(p[a], p[a + 1]); }
-      ctx.stroke(); ctx.setLineDash([]);
-    };
-    if (truth) line(2, 'rgba(255,214,150,0.95)', []);
-    if (mine) line(0, 'rgba(160,214,244,0.95)', [5, 4]);
-    const last = agent.trail[upto - 1];
-    if (last) {
-      if (mode === 'both') { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 / s; ctx.beginPath(); ctx.moveTo(last[0], last[1]); ctx.lineTo(last[2], last[3]); ctx.stroke(); }
-      if (truth) { ctx.fillStyle = 'rgb(255,214,150)'; ctx.beginPath(); ctx.arc(last[2], last[3], 0.17, 0, TAU); ctx.fill(); }
-      if (mine) { ctx.strokeStyle = 'rgb(160,214,244)'; ctx.lineWidth = 2 / s; ctx.beginPath(); ctx.arc(last[0], last[1], 0.21, 0, TAU); ctx.stroke(); }
-    }
-    ctx.strokeStyle = `rgb(${DOOR})`; ctx.lineWidth = 2 / s;
-    ctx.beginPath(); ctx.arc(world.exit[0], world.exit[1], R.RING * 0.8, 0, TAU); ctx.stroke();
-    if (game.person && !game.person.found) { ctx.fillStyle = `rgb(${WARM})`; ctx.beginPath(); ctx.arc(game.person.at[0], game.person.at[1], 0.16, 0, TAU); ctx.fill(); }
   }
 }
