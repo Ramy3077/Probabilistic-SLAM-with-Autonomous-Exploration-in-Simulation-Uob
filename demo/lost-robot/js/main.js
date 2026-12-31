@@ -128,7 +128,7 @@ function tips() {
     if (moved > 2.2) say('Stand still, and the light opens up.', 5, 'still');
   }
   // Haste cannot be won at a walk, so it has to say how to run.
-  if (run.kind === 'floor' && run.index === 1 && game.time > 1.2 && Math.abs(game.me.body.v) < R.WALK * 1.2) {
+  if (run.kind === 'floor' && run.index === 1 && game.time > 1.2 && game.runTime < 0.3 && Math.abs(game.me.body.v) < R.WALK * 1.2) {
     say(matchMedia('(pointer: coarse)').matches ? 'Drag further to run.' : 'Hold Shift, or drag further, to run.', 6, 'run');
   }
   if (game.nearDoor && game.me.exitSeen && !game.needsPerson && game.inside < R.RING_SHARE) say('Get all of you inside the ring.', 4, 'ring');
@@ -325,6 +325,8 @@ $('sound').onclick = $('sound2').onclick = () => { setSound(!save.data.sound); }
 window.addEventListener('pointerdown', () => toldAll());
 document.addEventListener('click', (e) => { if (e.target.closest('button')) sound.event({ type: 'press' }); });
 window.addEventListener('keydown', (e) => {
+  // The key that skips the reveal must not also press the focused button.
+  if (screen === 'end' && (e.repeat || !reveal.told) && ['Enter', 'NumpadEnter', 'Space'].includes(e.code)) e.preventDefault();
   if (e.repeat) return;
   toldAll();
   if (e.code === 'Escape' || e.code === 'KeyP') { if (screen === 'play') pause(); else if (screen === 'paused') show('play'); }

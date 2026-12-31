@@ -79,7 +79,9 @@ await Promise.all([
     await touch('touchMove', 195, 600); await t.page.waitForTimeout(900);
     await t.shot('drag');
     const run = await t.state(() => lostRobot.game.me.body.v);
-    await touch('touchEnd'); await t.page.waitForTimeout(900);
+    await touch('touchEnd');
+    await t.state(() => { window.letGo = lostRobot.game.time; });
+    await t.until(() => lostRobot.game.time > window.letGo + 0.9); // game time: a busy machine runs slow
     const stop = await t.state(() => lostRobot.game.me.body.v);
     check('touch: a short drag walks, a long one runs, letting go stops', walk > 0.4 && walk < 0.8 && run > 1 && Math.abs(stop) < 0.05, [walk, run, stop].map((v) => v.toFixed(2)).join(' / '));
     const small = await t.page.evaluate(() => [...document.querySelectorAll('button')].filter((b) => b.offsetParent && b.getBoundingClientRect().height < 44).length);
@@ -123,6 +125,29 @@ await Promise.all([
     await t.until(() => /shift|further/i.test(document.querySelector('#whisper').textContent), 12000);
     const said = await t.page.textContent('#whisper');
     check(`Haste says how to run, ${phone ? 'touch' : 'keys'}`, (phone ? /drag further/i : /shift/i).test(said), said);
+    await t.done();
+  }),
+  (async () => {
+    const t = await open('hint-late', '?floor=haste&seed=1');
+    await t.page.keyboard.down('Shift'); await t.page.keyboard.down('ArrowRight');
+    await t.until(() => lostRobot.game.runTime > 1.5);
+    await t.page.keyboard.up('ArrowRight'); await t.page.keyboard.up('Shift');
+    await t.page.waitForTimeout(1500);
+    const said = await t.page.textContent('#whisper');
+    check('nobody who has run is told how to run', !/shift|further/i.test(said), said);
+    await t.done();
+  })(),
+  // Enter and Space also press the focused button, which leaves the reveal.
+  ...['Enter', 'Space'].map(async (key) => {
+    const t = await open(`skip-${key}`, '?floor=light&seed=1');
+    await t.until(() => lostRobot.game.time > 0.1);
+    await t.state(() => { lostRobot.game.battery = 0.1; });
+    await t.until(() => lostRobot.screen === 'end');
+    await t.page.keyboard.press(key); await t.page.waitForTimeout(500);
+    const [screen, telling] = await t.state(() => [lostRobot.screen, document.body.classList.contains('telling')]);
+    check(`${key} skips to the end of the reveal, not past it`, screen === 'end' && !telling, screen);
+    await t.page.keyboard.press(key);
+    check(`${key} again goes on`, await t.state(() => lostRobot.screen) === 'play');
     await t.done();
   }),
   (async () => {
