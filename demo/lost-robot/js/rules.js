@@ -1,7 +1,7 @@
 // Numbers the whole game shares.
 export const DT = 0.064;         // s per tick, the Webots timestep the project uses
 export const WALK = 0.7;         // m/s
-export const RUN = 1.5;          // m/s
+export const RUN = 1.7;          // m/s
 export const BUMP_COST = 1.5;    // seconds of battery per knock against a wall
 export const RING = 0.6;         // m, radius of the exit ring
 export const RING_SHARE = 0.85;  // share of the particles that must be inside it

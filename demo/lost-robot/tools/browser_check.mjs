@@ -51,9 +51,11 @@ await Promise.all([
     await t.page.waitForTimeout(2500); await t.shot('title');
     await t.page.keyboard.press('Enter'); // Begin has the focus
     await t.until(() => lostRobot.screen === 'play');
+    await t.until(() => lostRobot.game.time > 0.1);
     await t.page.keyboard.down('ArrowRight'); await t.page.waitForTimeout(1500);
     const walk = await t.state(() => lostRobot.game.me.body.v);
-    await t.page.keyboard.down('Shift'); await t.page.waitForTimeout(1500);
+    await t.page.keyboard.down('Shift');
+    await t.until(() => lostRobot.game.me.body.v > 1.4 && lostRobot.game.me.range < 1.9, 6000).catch(() => {});
     const run = await t.state(() => [lostRobot.game.me.body.v, lostRobot.game.me.range]);
     check('keys: arrows walk, Shift runs and the light shrinks', walk > 0.5 && walk < 0.8 && run[0] > 1.2 && run[1] < 2.2, `${walk.toFixed(2)} then ${run[0].toFixed(2)} m/s, light ${run[1].toFixed(1)} m`);
     await t.shot('running');
@@ -70,14 +72,16 @@ await Promise.all([
     const t = await open('touch', '?floor=light&seed=1', { phone: true });
     const cdp = await t.page.context().newCDPSession(t.page);
     const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
-    await t.page.waitForTimeout(500);
+    await t.until(() => lostRobot.game.time > 0.1);
     await touch('touchStart', 120, 600); await touch('touchMove', 160, 600);
     await t.page.waitForTimeout(1500);
     const walk = await t.state(() => lostRobot.game.me.body.v);
     await touch('touchMove', 195, 600); await t.page.waitForTimeout(900);
     await t.shot('drag');
     const run = await t.state(() => lostRobot.game.me.body.v);
-    await touch('touchEnd'); await t.page.waitForTimeout(900);
+    await touch('touchEnd');
+    await t.state(() => { window.letGo = lostRobot.game.time; });
+    await t.until(() => lostRobot.game.time > window.letGo + 0.9); // game time: a busy machine runs slow
     const stop = await t.state(() => lostRobot.game.me.body.v);
     check('touch: a short drag walks, a long one runs, letting go stops', walk > 0.4 && walk < 0.8 && run > 1 && Math.abs(stop) < 0.05, [walk, run, stop].map((v) => v.toFixed(2)).join(' / '));
     const small = await t.page.evaluate(() => [...document.querySelectorAll('button')].filter((b) => b.offsetParent && b.getBoundingClientRect().height < 44).length);
@@ -89,7 +93,7 @@ await Promise.all([
     await t.until(() => lostRobot.game.person.found);
     await t.until(() => lostRobot.screen === 'end');
     check('someone is found and brought out', await t.state(() => lostRobot.game.state) === 'won');
-    await t.page.waitForTimeout(2800); await t.shot('reveal');
+    await t.until(() => !document.body.classList.contains('telling'), 30000); await t.page.waitForTimeout(1200); await t.shot('reveal');
     await t.page.click('[data-mode="mine"]'); await t.shot('reveal-mine');
     await t.page.click('[data-mode="true"]'); await t.shot('reveal-true');
     await t.page.click('#next');
@@ -103,23 +107,50 @@ await Promise.all([
     await t.shot('low');
     await t.until(() => lostRobot.screen === 'end');
     check('the battery runs out and the floor is lost', await t.state(() => lostRobot.game.reason) === 'battery');
-    await t.page.waitForTimeout(2800); await t.shot('reveal');
+    check('a loss says what happened and what to do', (await t.page.textContent('#endLine')).length > 20 && (await t.page.textContent('#endAdvice')).length > 20, await t.page.textContent('#endAdvice'));
+    await t.until(() => !document.body.classList.contains('telling'), 30000); await t.page.waitForTimeout(1200); await t.shot('reveal');
     await t.done();
   })(),
   (async () => {
     const t = await open('race', '?race&seed=5&auto=1.1', { phone: true });
+    await t.until(() => lostRobot.game.rival._box && lostRobot.game.rival.ticks > 10);
+    const off = await t.state(() => { const { _box: b, _view: v } = lostRobot.game.rival; return Math.hypot(v[0] - b[0] - b[2] / 2, v[1] - b[1] - b[3] / 2); });
+    check('the explorer\'s map is in its panel from the start', off < 0.6, `${off.toFixed(1)} m off`);
     await t.page.waitForTimeout(9000); await t.shot('9s');
     await t.until(() => lostRobot.screen === 'end', 100000);
-    await t.page.waitForTimeout(2800); await t.page.click('[data-who="rival"]'); await t.shot('rival-map');
+    await t.page.click('[data-who="rival"]'); await t.page.waitForTimeout(1200); await t.shot('rival-map');
     check('the race ends and shows both maps', true, await t.page.textContent('#endTitle'));
     await t.done();
   })(),
   // Haste cannot be won at a walk: a newcomer has to be told how to run.
   ...[false, true].map(async (phone) => {
     const t = await open(phone ? 'hint-touch' : 'hint-keys', '?floor=haste&seed=1', { phone });
-    await t.page.waitForTimeout(3500);
+    await t.until(() => /shift|further/i.test(document.querySelector('#whisper').textContent), 12000);
     const said = await t.page.textContent('#whisper');
     check(`Haste says how to run, ${phone ? 'touch' : 'keys'}`, (phone ? /drag further/i : /shift/i).test(said), said);
+    await t.done();
+  }),
+  (async () => {
+    const t = await open('hint-late', '?floor=haste&seed=1');
+    await t.page.keyboard.down('Shift'); await t.page.keyboard.down('ArrowRight');
+    await t.until(() => lostRobot.game.runTime > 1.5);
+    await t.page.keyboard.up('ArrowRight'); await t.page.keyboard.up('Shift');
+    await t.page.waitForTimeout(1500);
+    const said = await t.page.textContent('#whisper');
+    check('nobody who has run is told how to run', !/shift|further/i.test(said), said);
+    await t.done();
+  })(),
+  // Enter and Space also press the focused button, which leaves the reveal.
+  ...['Enter', 'Space'].map(async (key) => {
+    const t = await open(`skip-${key}`, '?floor=light&seed=1');
+    await t.until(() => lostRobot.game.time > 0.1);
+    await t.state(() => { lostRobot.game.battery = 0.1; });
+    await t.until(() => lostRobot.screen === 'end');
+    await t.page.keyboard.press(key); await t.page.waitForTimeout(500);
+    const [screen, telling] = await t.state(() => [lostRobot.screen, document.body.classList.contains('telling')]);
+    check(`${key} skips to the end of the reveal, not past it`, screen === 'end' && !telling, screen);
+    await t.page.keyboard.press(key);
+    check(`${key} again goes on`, await t.state(() => lostRobot.screen) === 'play');
     await t.done();
   }),
   (async () => {
@@ -131,6 +162,24 @@ await Promise.all([
     check('a race, which shows no battery, does not talk about one', !/battery/i.test(said), said);
     await t.done();
   })(),
+  // The picture must not know where the robot really is, or what is really there.
+  ...['haste', 'wet', 'twins', 'someone', 'blackout'].map(async (floor) => {
+    const t = await open(`honest-${floor}`, `?floor=${floor}&seed=3&auto=vet`);
+    await t.until(() => lostRobot.game.time > 5);
+    const [truth, belief] = await t.state(() => {
+      const { game, view } = lostRobot, me = game.me, { body, filter } = me;
+      const look = () => { view.draw(game, 1, 0, 50, null, { heading: 0, lamp: 1 }); return view.ctx.getImageData(0, 0, view.el.width, view.el.height).data; };
+      const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) n++; return n; };
+      look(); const a = look();
+      body.pose = [body.pose[0] + 2, body.pose[1] + 1, body.pose[2] + 1]; body.wet = !body.wet;
+      me.error = me.worstError = 9; game.world.occ.fill(1); game.world.exit = [1, 1]; game.world.wet = [[2, 2]];
+      const b = look();
+      for (let i = 0; i < filter.n; i++) { filter.x[i] += 0.5; filter.px[i] += 0.5; if (i % 2) filter.y[i] += 0.3; }
+      return [diff(a, b), diff(b, look())];
+    });
+    check(`${floor}: moving the true robot and walls changes no pixel, moving the particles does`, truth === 0 && belief > 1000, `${truth} and ${belief}`);
+    await t.done();
+  }),
   (async () => {
     const t = await open('calm', '?floor=twins&seed=2', { calm: true });
     await t.page.waitForTimeout(2000); await t.shot('three-rooms');

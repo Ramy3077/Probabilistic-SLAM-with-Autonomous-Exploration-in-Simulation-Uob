@@ -4,6 +4,9 @@ import { generateFloor } from './generator.js';
 import { Game } from './game.js';
 import { Autopilot, Veteran } from './autopilot.js';
 import { Renderer } from './render.js';
+import { Reveal } from './reveal.js';
+import { letter, wordPath } from './letters.js';
+import { ending } from './story.js';
 import { Sound } from './audio.js';
 import { Input } from './input.js';
 import * as R from './rules.js';
@@ -25,6 +28,9 @@ const save = (() => {
 const RACE = { battery: 240, depth: 2 }; // sizes where the explorer takes about a minute
 let screen = 'title', game = null, pilot = null, run = null;
 let acc = 0, last = 0, reveal = null, said = new Set(), whisperUntil = 0, lowSaid = false, whisperKey = '';
+let rivalFrame = 0;
+let arrive = 0, leaving = 0; // s left of the way in, s since the end
+const ARRIVE = 1.7, STRIKE = 0.6, LEAVE = 1.5;
 
 // --- starting things ---
 // run: {kind: 'floor', index} | {kind: 'endless', seed, depth} | {kind: 'race', seed}
@@ -40,11 +46,17 @@ function start(next) {
   pilot = auto === null ? null : auto === 'vet' ? new Veteran(game) : new Autopilot(game, { speed: Number(auto) || R.WALK });
   said = new Set(); lowSaid = false; whisperUntil = 0; acc = 0;
   view.reset(); input.clear(); sound.start();
-  $('floor').textContent = level.name;
+  letter($('floor'), level.name);
+  letter($('arriveName'), level.name);
+  $('arriveNumber').textContent = run.kind === 'floor' ? `Floor ${run.index + 1} of ${LEVELS.length}` : run.kind === 'race' ? 'First to the door' : 'Endless';
+  arrive = ARRIVE; leaving = 0; $('hud').classList.remove('leaving'); $('arrive').className = 'arrive in';
+  sound.event({ type: 'arrive' });
   $('rival').hidden = !game.rival;
+  $('hud').classList.toggle('race', !!game.rival);
   $('battery').hidden = !!game.rival; // a race is decided by the door
   $('battery').setAttribute('aria-valuemax', Math.round(level.battery));
   show('play');
+  $('whisper').classList.remove('show');
   say(level.line || (game.person ? 'Someone is down here.' : 'Find the door.'), 5);
 }
 
@@ -67,6 +79,7 @@ function show(name) {
   $('end').hidden = name !== 'end';
   input.active = name === 'play';
   if (name !== 'play') { input.clear(); sound.hush(); }
+  document.body.classList.toggle('telling', name === 'end' && !calm.matches);
   const focus = { title: 'begin', paused: 'resume', end: 'next' }[name];
   if (focus) $(focus).focus({ preventScroll: true }); else document.activeElement?.blur?.();
 }
@@ -74,7 +87,7 @@ function show(name) {
 // The robot sits clear of the title text and of the explorer's panel.
 function aim() {
   const narrow = innerWidth <= 640;
-  view.focus = screen === 'title' ? (narrow ? [0.5, 0.24] : [0.7, 0.5]) : game?.rival && narrow ? [0.5, 0.58] : [0.5, 0.5];
+  view.focus = screen === 'title' ? (narrow ? [0.5, 0.2] : [0.72, 0.5]) : game?.rival && narrow ? [0.5, 0.58] : [0.5, 0.5];
 }
 
 function home() {
@@ -83,8 +96,10 @@ function home() {
   view.reset();
   $('floors').replaceChildren(...LEVELS.map((l, i) => {
     const li = document.createElement('li'), b = document.createElement('button');
-    b.textContent = l.name;
+    b.innerHTML = `<i aria-hidden="true">${i + 1}</i>${l.name}`;
     b.dataset.done = save.data.done.includes(l.id);
+    if (b.dataset.done === 'true') b.setAttribute('aria-label', `${l.name}, done`);
+    if (i === nextFloor()) b.dataset.next = true;
     b.onclick = () => start({ kind: 'floor', index: i });
     li.append(b);
     return li;
@@ -113,7 +128,7 @@ function tips() {
     if (moved > 2.2) say('Stand still, and the light opens up.', 5, 'still');
   }
   // Haste cannot be won at a walk, so it has to say how to run.
-  if (run.kind === 'floor' && run.index === 1 && game.time > 2.5 && Math.abs(game.me.body.v) < R.WALK * 1.2) {
+  if (run.kind === 'floor' && run.index === 1 && game.time > 1.2 && game.runTime < 0.3 && Math.abs(game.me.body.v) < R.WALK * 1.2) {
     say(matchMedia('(pointer: coarse)').matches ? 'Drag further to run.' : 'Hold Shift, or drag further, to run.', 6, 'run');
   }
   if (game.nearDoor && game.me.exitSeen && !game.needsPerson && game.inside < R.RING_SHARE) say('Get all of you inside the ring.', 4, 'ring');
@@ -121,6 +136,9 @@ function tips() {
 
 function hear(e) {
   sound.event(e);
+  if (e.type === 'bump') { view.bump(game); if (input.touched) navigator.vibrate?.(16); }
+  if (e.type === 'feel' && e.to === 'sure') view.heal();
+  if (e.type === 'found') view.robot.cheer();
   if (e.type === 'exitSeen' && !game.returning) say(game.needsPerson ? 'A door. Not without them.' : 'That is the door.', 3.5);
   if (e.type === 'feel' && e.to === 'lost' && !game.dark) say(game.me.modes.length > 1 ? 'You could be any of these.' : 'You are not sure any more. Stop and look.', 4, 'lost');
   if (e.type === 'feel' && e.to === 'sure' && whisperKey === 'lost') whisperUntil = 0;
@@ -148,9 +166,10 @@ function hud() {
     $('feelWord').textContent = { sure: 'Sure', unsure: 'Unsure', lost: 'Lost' }[game.feeling];
   }
   f.style.setProperty('--gap', Math.min(9, game.feeling === 'lost' ? 9 : game.me.filter.spread * 20).toFixed(1));
-  if (game.time > whisperUntil) $('whisper').classList.remove('show');
+  if (game.time > whisperUntil || game.dock > 0.05) $('whisper').classList.remove('show');
   if (game.rival) {
-    view.drawRival($('rivalView'), game.rival);
+    // Its panel changes slowly, so it need not cost every frame.
+    if (rivalFrame++ % 4 === 0) view.drawRival($('rivalView'), game.rival);
     const c = game.rival.brain.choice;
     const text = !c ? 'is looking around.' : c.door ? `has seen the door, ${c.cost.toFixed(1)} m away.`
       : `heads for the best unknown edge: ${c.size > 60 ? 'a big one' : c.size > 20 ? 'a middling one' : 'a small one'}, ${c.cost.toFixed(1)} m away.`;
@@ -164,16 +183,12 @@ function finish() {
   if (won && run.kind === 'floor' && !save.data.done.includes(game.level.id)) save.data.done.push(game.level.id);
   if (won && run.kind === 'endless') save.data.depth = Math.max(save.data.depth, run.depth);
   save.write();
-  const off = s.endError;
-  $('endTitle').textContent = won
-    ? (run.kind === 'race' ? 'You got out first' : game.person ? 'You both got out' : 'Out')
-    : game.reason === 'beaten' ? 'The explorer got out first' : 'The battery died';
-  $('endLine').textContent = game.reason === 'beaten'
-    ? 'It looked at every edge of its map and weighed size against distance. That was enough.'
-    : !won && off > 0.3 ? `You were ${off.toFixed(1)} m from where you thought.`
-      : s.worstError > 0.3 ? `At worst you were ${s.worstError.toFixed(1)} m from where you thought.`
-        : won ? 'You always knew where you were.' : 'You knew where you were. There was no time left.';
-  const facts = [['Time', `${s.time.toFixed(0)} s`], ['Walls you drew right', `${Math.round(s.wallsRight * 100)}%`], ['Time lost', `${s.lostTime.toFixed(0)} s`], ['Knocks', s.bumps]];
+  const told = ending(game, run.kind);
+  letter($('endTitle'), told.title);
+  $('endLine').textContent = told.line;
+  $('endAdvice').textContent = told.advice;
+  $('endAdvice').hidden = !told.advice;
+  const facts = [['Time', `${s.time.toFixed(0)} s`], ['Walls right', `${Math.round(s.wallsRight * 100)}%`], ['Time lost', `${s.lostTime.toFixed(0)} s`], ['Knocks', s.bumps]];
   if (won && !game.rival) facts.splice(1, 0, ['Battery left', Math.round(s.battery)]);
   $('facts').replaceChildren(...facts.map(([k, v]) => {
     const d = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
@@ -184,9 +199,11 @@ function finish() {
   $('next').textContent = !won ? 'Try again' : run.kind === 'race' ? 'Another building' : lastFloor ? 'Keep going down' : 'Next floor';
   $('again').hidden = !won;
   $('who').hidden = !game.rival;
-  reveal = { at: performance.now(), mode: 'both', who: 'me', from: 0 };
+  reveal = { at: 0, mode: 'both', who: 'me', told: false, tale: { me: new Reveal(game, game.me), rival: game.rival && new Reveal(game, game.rival) } };
   press('mode', 'both'); press('who', 'me'); names('me');
-  setTimeout(() => { if (game.state !== 'play') { show('end'); reveal.at = performance.now(); } }, calm.matches ? 0 : 900);
+  $('whisper').classList.remove('show');
+  $('hud').classList.add('leaving');
+  leaving = 1e-6; // the frame loop takes it from here
 }
 
 function advance() {
@@ -210,6 +227,14 @@ function press(group, value) {
   for (const b of $(group).children) b.setAttribute('aria-pressed', String(Object.values(b.dataset)[0] === value));
 }
 
+// The reveal plays once; any key or tap goes straight to its end.
+function toldAll() {
+  if (screen !== 'end' || reveal.told) return;
+  reveal.told = true;
+  document.body.classList.remove('telling');
+  sound.event({ type: 'told', won: game.state === 'won' });
+}
+
 // --- clock ---
 function frame(ms) {
   requestAnimationFrame(frame);
@@ -217,25 +242,64 @@ function frame(ms) {
   last = ms;
   view.calm = calm.matches;
   if (screen === 'end') {
-    const b = $('space').getBoundingClientRect();
-    const k = calm.matches ? 1 : Math.min(1, (performance.now() - reveal.at) / 2600);
-    view.drawReveal(game, reveal.who === 'me' ? game.me : game.rival, reveal.mode, k, { x: b.x, y: b.y, w: b.width, h: b.height });
+    const b = $('space').getBoundingClientRect(), tale = reveal.tale[reveal.who];
+    const k = calm.matches || reveal.told ? 1 : Math.min(1, (performance.now() - reveal.at) / 1000 / tale.seconds);
+    tale.draw(view, reveal.mode, k, { x: b.x, y: b.y, w: b.width, h: b.height }, ms / 1000);
+    sound.tale(tale.gap(Math.floor(tale.at(k))), k);
+    if (k >= 1) toldAll();
     return;
   }
-  if (screen !== 'paused') {
+  const cmd = pilot ? null : input.command();
+  let heading = cmd?.heading ?? null;
+  if (screen === 'play' && arrive > 0) {
+    const was = arrive;
+    arrive -= dt;
+    if ((cmd && cmd.throttle) && arrive > STRIKE) arrive = STRIKE; // no waiting for those who know
+    if (was > STRIKE && arrive <= STRIKE) { sound.event({ type: 'strike' }); $('arrive').className = 'arrive out'; }
+  } else if (leaving) {
+    leaving += dt;
+    if (leaving > (calm.matches ? 0.05 : LEAVE)) { leaving = 0; show('end'); reveal.at = performance.now(); return; }
+  } else if (screen !== 'paused') {
     acc = Math.min(acc + dt, R.DT * 3);
     while (acc >= R.DT) {
       acc -= R.DT;
-      const cmd = pilot ? pilot.command() : input.command();
-      game.tick(cmd);
+      const go = pilot ? pilot.command() : input.command();
+      heading = go.heading;
+      game.tick(go);
       const events = game.drain();
       if (screen === 'play') { events.forEach(hear); if (game.state === 'play') tips(); }
       else if (game.state !== 'play') { home(); return; }
     }
   }
+  if (pilot) heading = heading ?? pilotHeading;
+  pilotHeading = heading;
+  // The tube flickers on when you arrive, and dies when the battery does.
+  const lit = 1 - arrive / STRIKE;
+  let lamp = screen !== 'play' || arrive <= 0 ? 1 : calm.matches ? Math.max(0, Math.min(1, lit)) : arrive > STRIKE ? 0 : lit > 0.8 ? 1 : [0.5, 0, 0.8, 0.1, 0.9, 0.6][Math.floor(lit * 7)] ?? 1;
+  const gone = leaving / LEAVE;
+  if (leaving && game.state === 'lost' && game.reason === 'battery') lamp = Math.max(0, 1 - gone * 2.2);
   view.pace(dt);
-  view.draw(game, Math.min(1, acc / R.DT), dt, ms / 1000, screen === 'play' ? input.drag : null);
-  if (screen === 'play') { hud(); sound.update(game); }
+  view.draw(game, Math.min(1, acc / R.DT), dt, ms / 1000, screen === 'play' ? input.drag : null, { heading, lamp, gone });
+  if (screen === 'title') tear(view.doubt, game.me.filter.spread);
+  if (screen === 'play') { hud(); if (!leaving && arrive <= 0) sound.update(game, dt); }
+}
+let pilotHeading = null;
+
+// The name on the title is drawn three times, and stands apart by as much as
+// the robot wandering behind it is unsure.
+function tear(doubt, spread) {
+  const gap = 0.05 + Math.min(0.7, spread * 1.1 + doubt * 0.25);
+  $('mark').style.setProperty('--gap', gap.toFixed(3));
+}
+function mark() {
+  const a = wordPath('LOST'), b = wordPath('ROBOT');
+  // The O of LOST is a room with its door open, and a light on inside.
+  const lost = a.d.replace('M6.9 0L8.9 0L9.9 1L9.9 5L8.9 6L6.9 6L5.9 5L5.9 1L6.9 0', 'M9.9 4L9.9 5L8.9 6L6.9 6L5.9 5L5.9 1L6.9 0L8.9 0L9.9 1L9.9 2');
+  const copy = (k) => `<g class="copy c${k}"><path d="${lost}"/><path d="${b.d}" transform="translate(0 8.4)"/></g>`;
+  const svg = document.createElement('span');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = `<svg viewBox="-1.4 -1 ${b.w + 2.8} 16.4"><circle class="lamp" cx="7.9" cy="3" r="0.62"/>${copy(0)}${copy(1)}${copy(2)}</svg>`;
+  $('mark').append(svg);
 }
 
 // --- buttons ---
@@ -258,8 +322,13 @@ function setSound(on) {
   for (const id of ['sound', 'sound2']) { $(id).textContent = on ? 'Sound on' : 'Sound off'; $(id).setAttribute('aria-pressed', on); }
 }
 $('sound').onclick = $('sound2').onclick = () => { setSound(!save.data.sound); };
+window.addEventListener('pointerdown', () => toldAll());
+document.addEventListener('click', (e) => { if (e.target.closest('button')) sound.event({ type: 'press' }); });
 window.addEventListener('keydown', (e) => {
+  // The key that skips the reveal must not also press the focused button.
+  if (screen === 'end' && (e.repeat || !reveal.told) && ['Enter', 'NumpadEnter', 'Space'].includes(e.code)) e.preventDefault();
   if (e.repeat) return;
+  toldAll();
   if (e.code === 'Escape' || e.code === 'KeyP') { if (screen === 'play') pause(); else if (screen === 'paused') show('play'); }
   if (e.code === 'KeyM') setSound(!save.data.sound);
 });
@@ -267,6 +336,8 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) pause
 window.addEventListener('blur', () => { if (!params.has('auto')) pause(); });
 window.addEventListener('resize', () => { view.resize(); aim(); });
 
+mark();
+letter($('pausedTitle'), 'Paused');
 setSound(save.data.sound);
 home();
 if (params.has('floor')) start({ kind: 'floor', index: Math.max(0, LEVELS.findIndex((l) => l.id === params.get('floor'))) });

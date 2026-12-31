@@ -14,7 +14,7 @@
 
   <div id="hud" class="hud" hidden>
     <div class="hud-top">
-      <p id="floor" class="floor"></p>
+      <p id="floor" class="floor lettering"></p>
       <div id="battery" class="battery" role="meter" aria-label="Battery" aria-valuemin="0">
         <span id="batteryWord" class="battery-word">Battery</span>
         <span class="cell" aria-hidden="true"><i id="charge"></i></span>
@@ -28,15 +28,16 @@
       <canvas id="rivalView" role="img" aria-label="The explorer's map and the edges it is choosing between"></canvas>
       <figcaption><b>The explorer</b> <span id="rivalSays"></span></figcaption>
     </figure>
+    <div id="arrive" class="arrive" aria-hidden="true"><p id="arriveNumber"></p><p id="arriveName" class="lettering"></p></div>
     <p id="whisper" class="whisper" role="status"></p>
     <div class="feel" id="feel" data-feel="sure">
-      <svg viewBox="-16 -16 32 32" aria-hidden="true"><circle r="4"/><circle r="4"/><circle r="4"/></svg>
+      <svg viewBox="-16 -16 32 32" aria-hidden="true"><rect x="-6" y="-6" width="12" height="12" rx="3"/><rect x="-6" y="-6" width="12" height="12" rx="3"/><rect x="-6" y="-6" width="12" height="12" rx="3"/></svg>
       <span id="feelWord">Sure</span>
     </div>
   </div>
 
   <main id="title" class="screen title">
-    <h1>Lost Robot</h1>
+    <h1 class="mark" id="mark"><span class="sr">Lost Robot</span></h1>
     <p class="lead">You see only what your light touches.<br>Your wheels lie. Find the door.</p>
     <div class="actions">
       <button id="begin" class="primary">Begin</button>
@@ -44,13 +45,12 @@
       <button id="race">Race the explorer</button>
     </div>
     <ol id="floors" class="floors" aria-label="Floors"></ol>
-    <p id="best" class="small"></p>
-    <button id="sound" class="link" aria-pressed="true">Sound on</button>
+    <div class="foot"><button id="sound" class="link" aria-pressed="true">Sound on</button><p id="best" class="small"></p></div>
   </main>
 
   <section id="paused" class="screen paused" hidden aria-label="Paused">
-    <h2>Paused</h2>
-    <p class="keys">Arrow keys or drag to move. Shift, or drag further, to run.<br>Standing still opens the light. Running nearly closes it.</p>
+    <h2 class="lettering" id="pausedTitle">Paused</h2>
+    <p class="keys">Arrow keys or drag to move. Shift, or drag further, to run.<br>Standing still opens the light. Running nearly closes it.<br>The door opens when all of you is inside its ring.</p>
     <div class="actions">
       <button id="resume" class="primary">Go on</button>
       <button id="restart">Start this floor again</button>
@@ -61,8 +61,9 @@
 
   <section id="end" class="screen end" hidden aria-label="What really happened">
     <header>
-      <h2 id="endTitle"></h2>
+      <h2 id="endTitle" class="lettering"></h2>
       <p id="endLine"></p>
+      <p id="endAdvice"></p>
     </header>
     <div class="reveal-space" id="space"></div>
     <div class="reveal-tools">
