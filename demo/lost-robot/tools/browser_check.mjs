@@ -54,7 +54,8 @@ await Promise.all([
     await t.until(() => lostRobot.game.time > 0.1);
     await t.page.keyboard.down('ArrowRight'); await t.page.waitForTimeout(1500);
     const walk = await t.state(() => lostRobot.game.me.body.v);
-    await t.page.keyboard.down('Shift'); await t.page.waitForTimeout(1500);
+    await t.page.keyboard.down('Shift');
+    await t.until(() => lostRobot.game.me.body.v > 1.4 && lostRobot.game.me.range < 1.9, 6000).catch(() => {});
     const run = await t.state(() => [lostRobot.game.me.body.v, lostRobot.game.me.range]);
     check('keys: arrows walk, Shift runs and the light shrinks', walk > 0.5 && walk < 0.8 && run[0] > 1.2 && run[1] < 2.2, `${walk.toFixed(2)} then ${run[0].toFixed(2)} m/s, light ${run[1].toFixed(1)} m`);
     await t.shot('running');

@@ -5,7 +5,7 @@ const CHORD = [ // Hz, gain, wave, which way doubt pulls it, how much certainty 
   [55, 0.2, 'triangle', 0, 0], [82.41, 0.1, 'sawtooth', -1, 0], [110, 0.09, 'sawtooth', 1, 0],
   [164.81, 0.05, 'triangle', -0.7, 0.35], [246.94, 0.032, 'sine', 0.8, 0.6], [369.99, 0.02, 'sine', -0.5, 0.85],
 ];
-const LOUD = 0.62;
+const LOUD = 1.0, EVENTS = 1.9; // what happens stands clear of what hums
 
 export class Sound {
   constructor() { this.on = true; this.ctx = null; }
@@ -110,7 +110,7 @@ export class Sound {
     if (!this.ctx || !this.on) return;
     const c = this.ctx, t = c.currentTime + at, o = c.createOscillator(), g = c.createGain(), p = c.createStereoPanner();
     o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(to, t + len);
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain * EVENTS, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
     p.pan.value = pan;
     o.connect(g).connect(p); p.connect(this.out); p.connect(this.room);
     o.start(t); o.stop(t + len + 0.05);
@@ -120,7 +120,7 @@ export class Sound {
     if (!this.ctx || !this.on) return;
     const c = this.ctx, t = c.currentTime + at, s = c.createBufferSource(), f = this._filter('lowpass', freq, 0.7), g = c.createGain(), p = c.createStereoPanner();
     s.buffer = this.noise; p.pan.value = pan;
-    g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    g.gain.setValueAtTime(gain * EVENTS, t); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
     s.connect(f).connect(g).connect(p); p.connect(this.out); p.connect(this.room);
     s.start(t, Math.random() * 1.5, len + 0.02);
   }
