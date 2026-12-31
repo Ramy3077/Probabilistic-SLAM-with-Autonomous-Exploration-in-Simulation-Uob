@@ -35,3 +35,29 @@ test('someone left behind is mentioned, and the ring too', () => {
   assert.match(e.line, /60% of you/);
   assert.match(e.advice, /Stop in the ring/);
 });
+
+test('dying while the door opens is not blamed on doubt', () => {
+  const g = game('light', 5);
+  lose(g);
+  g.me.body.pose = [...g.world.exit, 0]; g.inside = 1;
+  const e = ending(g, 'floor');
+  assert.doesNotMatch(e.line, /Only 100%/);
+  assert.match(e.line, /door was opening/);
+  assert.doesNotMatch(e.advice, /walls come together/);
+});
+
+test('it is only called close when it was', () => {
+  const g = game('haste', 8);
+  lose(g);
+  Object.assign(g, { stillTime: 0, lostTime: 0, bumps: 0, runTime: g.time });
+  assert.ok(g.summary().toDoor > 10);
+  assert.doesNotMatch(ending(g, 'floor').advice, /close/);
+  g.me.body.pose = [g.world.exit[0], g.world.exit[1] - 0.8, 0];
+  assert.match(ending(g, 'floor').advice, /That was close/);
+});
+
+test('in rooms that look the same, nobody is told to stop and look', () => {
+  const e = lose(game('twins', 8), (g) => ({ heading: Math.floor(g.time) % 2 ? 0 : Math.PI, throttle: 0.3 }));
+  assert.doesNotMatch(e.advice, /Stop as soon|sure again/);
+  assert.match(e.advice, /look the same/);
+});
