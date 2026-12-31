@@ -109,6 +109,8 @@ export class Game {
     this.events = [];
     this.bumps = 0;
     this.lostTime = 0;
+    this.stillTime = 0;
+    this.runTime = 0;
     this.lastTouch = -9;
     this.wrongDoor = 0;
     this.feeling = starts.length > 1 ? 'lost' : 'sure';
@@ -132,6 +134,9 @@ export class Game {
       this.dark = dark;
     }
     me.tick(cmd, this.dark);
+
+    const speed = Math.abs(me.body.v);
+    if (speed < 0.05) this.stillTime += R.DT; else if (speed > R.WALK * 1.15) this.runTime += R.DT;
 
     this.battery -= R.DT; // the battery is a clock; running is paid for in certainty
     if (me.body.bumped) {
@@ -210,7 +215,7 @@ export class Game {
       // Certain, standing in the ring you believe in, and it is not here.
       if (inside >= R.RING_SHARE && !there && !me.exitSeen && !this.dark) {
         this.wrongDoor += R.DT;
-        if (this.wrongDoor > 0.7 && !this.toldWrong) { this.toldWrong = true; this.emit('wrongDoor'); }
+        if (this.wrongDoor > 0.7 && !this.toldWrong) { this.toldWrong = true; this.wasWrong = true; this.emit('wrongDoor'); }
       } else { this.wrongDoor = 0; this.toldWrong = false; }
     }
   }
@@ -245,7 +250,11 @@ export class Game {
       }
       if (hit) right++;
     }
+    // How far the end still was, by the way a robot could have driven.
+    const left = (to) => { const t = me.body.pose, d = world.distances(to, 0.2).at(t); return Number.isFinite(d) ? d : Math.hypot(to[0] - t[0], to[1] - t[1]); };
     return {
+      toDoor: left(world.exit), toPerson: this.person ? left(this.person.at) : 0,
+      stillTime: this.stillTime, runTime: this.runTime, wrongDoor: !!this.wasWrong,
       time: this.time, battery: this.battery, bumps: this.bumps, lostTime: this.lostTime,
       endError: me.error, worstError: me.worstError,
       wallsRight: marked ? right / marked : 1,

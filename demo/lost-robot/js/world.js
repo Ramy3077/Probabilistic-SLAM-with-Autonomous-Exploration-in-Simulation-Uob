@@ -185,7 +185,7 @@ export class Body {
     const wantW = Math.max(-3.2, Math.min(3.2, 4 * err));
     const c = Math.max(0, Math.cos(err));
     const wantV = cmd.throttle * (cmd.throttle < 0 ? 1 : c * c);
-    this.v += Math.max(-3.2 * dt, Math.min(2.4 * dt, wantV - this.v));
+    this.v += Math.max(-3.2 * dt, Math.min(3.2 * dt, wantV - this.v));
     this.w += Math.max(-26 * dt, Math.min(26 * dt, wantW - this.w));
     if (!cmd.throttle && Math.abs(this.v) < 0.03) this.v = 0;
   }
@@ -210,6 +210,13 @@ export class Body {
       if (!world.collides(nx, y)) ny = y;
       else if (!world.collides(x, ny)) nx = x;
       else { nx = x; ny = y; }
+      // A corner clipped by a few centimetres is brushed past, not hit.
+      const step = Math.hypot(dx, dy), way = this._past(x, y, dx / step, dy / step);
+      if (step > 1e-6 && way) {
+        const k = Math.min(step, 0.03);
+        if (!world.collides(nx + way[0] * k, ny + way[1] * k)) { nx += way[0] * k; ny += way[1] * k; }
+        this.bumped = false;
+      }
       made = dx || dy ? Math.max(0, ((nx - x) * dx + (ny - y) * dy) / (dx * dx + dy * dy)) : 0;
     }
     // Held by a wall, the wheels stall: they neither slip nor report way that was
@@ -218,6 +225,15 @@ export class Body {
     const nth = th + (turn + slip * made) * dt;
     this.pose = [nx, ny, Math.atan2(Math.sin(nth), Math.cos(nth))];
     return [this.v * made - (this.w * AXLE) / 2, this.v * made + (this.w * AXLE) / 2];
+  }
+
+  // The sideways direction that clears a corner within 15 cm, if there is one.
+  _past(x, y, ux, uy) {
+    for (let d = RES; d <= 0.151; d += RES) for (const s of [1, -1]) {
+      const px = -uy * s, py = ux * s;
+      if (!this.world.collides(x + px * d + ux * 0.12, y + py * d + uy * 0.12) && !this.world.collides(x + px * d, y + py * d)) return [px, py];
+    }
+    return null;
   }
 
   scan(beams, every, range) {
