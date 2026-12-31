@@ -24,4 +24,9 @@ for f in slam/__init__.py slam/fastslam.py slam/occupancy.py slam/particles.py \
   FILES="$FILES\"$f\","
 done
 printf '[%s]\n' "${FILES%,}" > "$OUT/core/manifest.json"
+# Lost Robot, the game (plain files, no build step). Served at /lost-robot/.
+mkdir -p "$OUT/lost-robot/js"
+cp "$HERE"/lost-robot/index.html "$HERE"/lost-robot/style.css "$HERE"/lost-robot/icon.svg "$OUT/lost-robot/"
+cp "$HERE"/lost-robot/js/*.js "$OUT/lost-robot/js/"
+
 echo "demo built in $OUT"
