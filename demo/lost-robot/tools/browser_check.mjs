@@ -21,7 +21,13 @@ const browser = await chromium.launch();
 let failed = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? '  ' + detail : ''}`); if (!ok) failed++; };
 
+// A few pages at a time: with all of them at once the game runs too slowly to test.
+let free = 5; const waiting = [];
+const enter = () => (free > 0 ? (free--, null) : new Promise((go) => waiting.push(go)));
+const leave = () => { const go = waiting.shift(); if (go) go(); else free++; };
+
 async function open(name, query, { phone = false, calm = false } = {}) {
+  await enter();
   const context = await browser.newContext({
     viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, deviceScaleFactor: 1,
     hasTouch: phone, isMobile: phone, reducedMotion: calm ? 'reduce' : 'no-preference',
@@ -40,7 +46,7 @@ async function open(name, query, { phone = false, calm = false } = {}) {
     async done() {
       const wide = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
       check(`${name}: no errors, no outside requests, no sideways scroll`, !errors.length && !wide, errors.join('; '));
-      await context.close();
+      await context.close(); leave();
     },
   };
 }
@@ -97,20 +103,80 @@ await Promise.all([
     await t.page.click('[data-mode="mine"]'); await t.shot('reveal-mine');
     await t.page.click('[data-mode="true"]'); await t.shot('reveal-true');
     await t.page.click('#next');
+    check('then one moment of the run is explained', await t.state(() => lostRobot.screen) === 'lesson', await t.page.textContent('#lessonText'));
+    await t.page.waitForTimeout(2500); await t.shot('lesson');
+    const cards = await t.state(() => lostRobot.taught.cards.length);
+    for (let i = 0; i < cards; i++) await t.page.click('#lessonNext');
     check('the next floor starts', await t.state(() => lostRobot.run.index) === 5);
     await t.done();
   })(),
   (async () => {
     const t = await open('loss', '?floor=haste&seed=2', { phone: true });
-    await t.until(() => lostRobot.game.battery < lostRobot.game.capacity * 0.2);
+    await t.until(() => lostRobot.game.time > 1.6); await t.state(() => { lostRobot.game.battery = 12; });
+    await t.until(() => document.querySelector('#battery').dataset.low === 'true');
     check('low battery is said in words, not only colour', (await t.page.textContent('#batteryWord')) === 'Battery low');
     await t.shot('low');
     await t.until(() => lostRobot.screen === 'end');
     check('the battery runs out and the floor is lost', await t.state(() => lostRobot.game.reason) === 'battery');
     check('a loss says what happened and what to do', (await t.page.textContent('#endLine')).length > 20 && (await t.page.textContent('#endAdvice')).length > 20, await t.page.textContent('#endAdvice'));
     await t.until(() => !document.body.classList.contains('telling'), 30000); await t.page.waitForTimeout(1200); await t.shot('reveal');
+    await t.page.click('#next'); await t.page.click('#lessonSkip');
+    await t.until(() => lostRobot.screen === 'play');
+    check('after a loss the battery is fuller, and it says so', await t.state(() => lostRobot.game.capacity > lostRobot.game.level.battery) && /fuller/.test(await t.page.textContent('#arriveNumber')));
     await t.done();
   })(),
+  (async () => {
+    const t = await open('think', '?floor=light&seed=1');
+    await t.until(() => lostRobot.game.time > 0.5);
+    const open1 = () => t.state(() => !document.querySelector('#thoughts').hidden);
+    await t.page.keyboard.press('t'); await t.page.waitForTimeout(500);
+    check('T, tapped, opens what it thinks', await open1(), await t.page.textContent('#tGuesses'));
+    await t.shot('open');
+    const [a, b] = await t.page.evaluate(() => new Promise((done) => { const t0 = performance.now(), g0 = lostRobot.game.time; setTimeout(() => done([(performance.now() - t0) / 1000, lostRobot.game.time - g0]), 2000); }));
+    check('time runs slowly while it is open', b > 0.1 && b < a * 0.5, `${b.toFixed(1)} s in ${a.toFixed(1)} s`);
+    await t.page.keyboard.press('t');
+    check('T again closes it', !await open1());
+    await t.page.keyboard.down('t'); await t.page.waitForTimeout(700); const held = await open1(); await t.page.keyboard.up('t');
+    check('T, held, shows it only while held', held && !await open1());
+    await t.done();
+  })(),
+  (async () => {
+    const t = await open('think-touch', '?floor=haste&seed=1', { phone: true });
+    await t.until(() => lostRobot.game.time > 0.5);
+    await t.page.tap('#think'); await t.page.waitForTimeout(400);
+    check('the Think button opens it by touch', await t.state(() => !document.querySelector('#thoughts').hidden));
+    await t.page.tap('#think');
+    check('and closes it', await t.state(() => document.querySelector('#thoughts').hidden));
+    await t.done();
+  })(),
+  (async () => {
+    const t = await open('hints', '?floor=haste&seed=4&auto=new');
+    await t.until(() => document.querySelector('#whisper.why.show'), 60000);
+    check('it says why, when it happens', true, await t.page.textContent('#whisper'));
+    await t.shot('why'); await t.done();
+  })(),
+  (async () => {
+    const t = await open('quiet', '?floor=haste&seed=4&auto=new');
+    await t.state(() => document.querySelector('#explain').click());
+    await t.state(() => { window.why = 0; new MutationObserver(() => { if (document.querySelector('#whisper.why.show')) window.why++; }).observe(document.querySelector('#whisper'), { attributes: true }); });
+    await t.until(() => lostRobot.screen === 'end', 120000);
+    await t.page.click('#next');
+    check('with explanations off there are no hints and no lesson', await t.state(() => window.why) === 0 && await t.state(() => lostRobot.screen) === 'play');
+    await t.done();
+  })(),
+  ...[false, true].map(async (phone) => {
+    const t = await open(phone ? 'lab-phone' : 'lab', '', { phone });
+    await t.page.click('#bench'); await t.page.waitForTimeout(2500);
+    check('the workbench runs', await t.state(() => lostRobot.bench.lab.time) > 0.5);
+    await t.page.click('#labTries button:nth-child(4)');
+    check('a thing to try sets the knobs', await t.state(() => lostRobot.bench.lab.me.filter.n) === 5);
+    await t.page.focus('#labKnobs input'); for (let i = 0; i < 5; i++) await t.page.keyboard.press('ArrowRight');
+    check('knobs turn by keyboard, and act', Math.abs(await t.state(() => lostRobot.bench.lab.knobs.speed) - 1.2) < 0.01, await t.page.textContent('#labKnobs output'));
+    await t.page.waitForTimeout(3000); await t.shot('open');
+    await t.page.keyboard.press('Escape');
+    check('Escape leaves the workbench', await t.state(() => lostRobot.screen) === 'title');
+    await t.done();
+  }),
   (async () => {
     const t = await open('race', '?race&seed=5&auto=1.1', { phone: true });
     await t.until(() => lostRobot.game.rival._box && lostRobot.game.rival.ticks > 10);
@@ -163,16 +229,17 @@ await Promise.all([
     await t.done();
   })(),
   // The picture must not know where the robot really is, or what is really there.
-  ...['haste', 'wet', 'twins', 'someone', 'blackout'].map(async (floor) => {
-    const t = await open(`honest-${floor}`, `?floor=${floor}&seed=3&auto=vet`);
+  ...['haste', 'wet', 'twins', 'someone', 'blackout', 'haste+think', 'twins+think'].map(async (floor) => {
+    const [id, thinking] = floor.split('+'), t = await open(`honest-${id}${thinking || ''}`, `?floor=${id}&seed=3&auto=vet`);
     await t.until(() => lostRobot.game.time > 5);
+    if (thinking) await t.page.keyboard.press('t');
     const [truth, belief] = await t.state(() => {
       const { game, view } = lostRobot, me = game.me, { body, filter } = me;
-      const look = () => { view.draw(game, 1, 0, 50, null, { heading: 0, lamp: 1 }); return view.ctx.getImageData(0, 0, view.el.width, view.el.height).data; };
+      const look = () => { view.draw(game, 1, 0, 50, null, { heading: 0, lamp: 1 }); lostRobot.think(); return view.ctx.getImageData(0, 0, view.el.width, view.el.height).data; };
       const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) n++; return n; };
       look(); const a = look();
       body.pose = [body.pose[0] + 2, body.pose[1] + 1, body.pose[2] + 1]; body.wet = !body.wet;
-      me.error = me.worstError = 9; game.world.occ.fill(1); game.world.exit = [1, 1]; game.world.wet = [[2, 2]];
+      me.error = me.worstError = 9; lostRobot.rec.last.real = [3, 3, 0]; lostRobot.rec.last.error = 9; game.world.occ.fill(1); game.world.exit = [1, 1]; game.world.wet = [[2, 2]];
       const b = look();
       for (let i = 0; i < filter.n; i++) { filter.x[i] += 0.5; filter.px[i] += 0.5; if (i % 2) filter.y[i] += 0.3; }
       return [diff(a, b), diff(b, look())];
