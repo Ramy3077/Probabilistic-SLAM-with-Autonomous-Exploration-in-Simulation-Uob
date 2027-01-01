@@ -34,7 +34,7 @@ The game is about one question: why does the robot lose track, and how does it f
 
 | | |
 |---|---|
-| Hints (`js/hints.js`) | One line when something happens, such as "Running, it fires 30 beams a look, not 180." Each waits for the state of the filter that makes it true, is said at most once a visit, and twice ever. |
+| Hints (`js/hints.js`) | One line when something happens, such as "Running, it fires 30 beams a look, not 180." Each waits for the state of the filter that makes it true, is said at most once a visit, and twice ever. About 4 s of quiet come before each. One worth hearing waits its turn for up to 12 s and is then said in the past tense. Warnings never wait. |
 | The thinking view | The guesses as arrowheads (hollow if they fit badly), the best guess's beams with a dot where they end on a remembered wall and a cross where they do not, the average guess that the map is drawn from, and whether it is drawing. Time runs at about a third of its speed while it is open. Not offered in a race. |
 | A lesson after each floor (`js/lessons.js`) | One moment from that run, replayed and explained in two or three steps. Every number in the words is read from the recorded frames. |
 | The workbench (`js/lab.js`) | Four knobs: speed, wheel slip, number of guesses, laser noise. It shows what the robot believes and what is real, and says whether it is sure, and whether it is right. |
@@ -87,6 +87,8 @@ All four read the same recording (`js/record.js`), which watches the filter and 
 What changed: Haste is 26 m long instead of 40, starts with a clear straight to feel a run in, and has battery 90 instead of 54. Blackout is 19 m instead of 32, and the light is off for 2.6 s instead of 3.2. Wet floor and Someone have about a tenth to a fifth more battery. Earlier tests used players who knew the way (`tools/fairness.mjs`), which hid all this.
 
 Haste can now be walked from end to end, which it could not before. Running still costs certainty: the widest spread in a visit averages 0.36 m for this player and 0.17 m for one who never runs. For clumsy hands it does not even save time. Someone who never runs finishes 98% of first visits (half of them within 65 of battery), this player 93% (67), someone who runs everywhere 75% (72).
+
+For those who know the way, Haste has a mark: **Swift**, for running out on 35 battery or less. It counts battery used, so the fuller battery after a loss does not help, and nothing depends on it. In `tools/fairness.mjs haste 40`, players who know the way and run get it in 23 to 40 of 40 tries, depending on their hands. Those who walk use 36.0 at the very least. A flawless walk that grazes every corner can just reach 34.9, so the mark also asks for more than a second of running.
 
 ## Two rounds of review
 

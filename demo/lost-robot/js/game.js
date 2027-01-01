@@ -259,6 +259,8 @@ export class Game {
     return {
       toDoor: left(world.exit), toPerson: this.person ? left(this.person.at) : 0,
       stillTime: this.stillTime, runTime: this.runTime, wrongDoor: !!this.wasWrong,
+      // Used, not left: a fuller battery after a loss does not help.
+      used: this.capacity - this.battery, swift: this.state === 'won' && !this.rival && this.runTime > 1 && this.capacity - this.battery <= this.level.swift,
       time: this.time, battery: this.battery, bumps: this.bumps, lostTime: this.lostTime,
       endError: me.error, worstError: me.worstError,
       wallsRight: marked ? right / marked : 1,
