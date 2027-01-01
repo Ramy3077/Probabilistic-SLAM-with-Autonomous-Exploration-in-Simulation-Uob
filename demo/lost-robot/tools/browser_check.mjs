@@ -220,6 +220,33 @@ await Promise.all([
     await t.done();
   }),
   (async () => {
+    const t = await open('low-window', '?lab=run');
+    await t.page.setViewportSize({ width: 1366, height: 650 }); await t.page.waitForTimeout(500);
+    const [top, end] = await t.state(() => { const at = (q) => document.querySelector(q).getBoundingClientRect(); return [at('#labTries').top - at('#lab header').bottom, at('#labKey').top - at('#labBack').bottom]; });
+    check('a low window: the workbench does not lie over itself', top >= 0 && end >= 0, `${top.toFixed(0)} and ${end.toFixed(0)} px free`);
+    await t.done();
+  })(),
+  (async () => {
+    const t = await open('cut-hint', '?floor=haste&seed=1');
+    await t.page.keyboard.down('Shift'); await t.page.keyboard.down('ArrowRight');
+    await t.until(() => { const w = document.querySelector('#whisper'); if (!w.classList.contains('why')) return false; lostRobot.game.emit('exitSeen'); return true; }, 30000);
+    await t.until(() => /door/.test(document.querySelector('#whisper').textContent));
+    await t.page.keyboard.press('m'); // saves
+    const counted = await t.state(() => Object.values(JSON.parse(localStorage.getItem('lost-robot')).hints).reduce((a, b) => a + b, 0));
+    check('a hint pushed aside before it could be read may come back', counted === 0, `${counted} counted as said`);
+    await t.done();
+  })(),
+  (async () => {
+    const t = await open('opening', '?floor=haste&seed=1');
+    await t.until(() => /^Running is quick/.test(document.querySelector('#whisper').textContent));
+    await t.until(() => lostRobot.game.time > 0.05);
+    const at = await t.state(() => lostRobot.game.time);
+    await t.until(() => !/^Running is quick/.test(document.querySelector('#whisper').textContent) || !document.querySelector('#whisper').classList.contains('show'));
+    const stood = await t.state(() => lostRobot.game.time) - at;
+    check('the line that explains Haste stays long enough to read', stood > 5, `${stood.toFixed(1)} s`);
+    await t.done();
+  })(),
+  (async () => {
     const t = await open('race-wall', '?race&seed=5');
     await t.page.keyboard.down('ArrowDown');
     await t.until(() => lostRobot.game.bumps > 0);

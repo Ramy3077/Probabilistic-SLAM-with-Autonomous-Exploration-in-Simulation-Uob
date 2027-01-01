@@ -41,7 +41,7 @@ export class Bench {
       this.inputs[id] = [i, out]; l.append(name, out, i);
       return l;
     }));
-    $('labKey').replaceChildren(...['guesses', 'hollow', 'fits', 'misses', 'average', 'real'].map(item));
+    $('labKey').replaceChildren(...['guesses', 'hollow', 'fits', 'misses', 'fresh', 'average', 'real'].map(item));
     $('labAgain').onclick = () => { this.lab.seed++; this.lab.restart(); this.said = -9; };
   }
 

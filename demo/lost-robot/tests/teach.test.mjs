@@ -131,3 +131,64 @@ test('the workbench: the usual settings work, and each thing to try breaks somet
   assert.ok(usual.off < 0.15 && usual.walls > 0.95, JSON.stringify(usual));
   for (const t of TRIES.slice(1)) { const r = run(t.set); assert.ok(r.off > usual.off * 1.6 && r.walls < usual.walls - 0.05, `${t.name}: ${JSON.stringify(r)} against ${JSON.stringify(usual)}`); }
 });
+
+// Awkward players: run, run, stop; and random taps.
+const AWKWARD = {
+  pace: (g) => ({ command: () => (Math.floor(g.time / 1.5) % 3 === 2 ? { heading: null, throttle: 0 } : { heading: (Math.floor(g.time / 4.5) % 2) * Math.PI, throttle: R.RUN }) }),
+  taps: (g, s) => { const r = makeRng(s); let until = -1, go; return { command() { if (g.time > until) { until = g.time + 0.2 + r.random() * 1.6; go = { heading: Math.floor(r.random() * 8) * Math.PI / 4, throttle: [0, R.WALK, R.RUN][Math.floor(r.random() * 3)] }; } return go; } }; },
+};
+const odd = LEVELS.flatMap((l) => Object.values(AWKWARD).flatMap((mk) => [1, 2, 3].map((s) => {
+  const game = new Game({ ...l, battery: 45 }, { seed: s, particles: 100 }), who = mk(game, s), rec = new Recorder(game.me), hints = new Hints(), said = [];
+  while (game.state === 'play') { game.tick(who.command()); game.drain(); const f = rec.note(game.time, game.feeling), h = hints.see(f, game, true); if (h) said.push({ ...h, text: plain(h.text), i: rec.frames.length - 1 }); }
+  rec.stop();
+  return { game, rec, said };
+})));
+
+test('stopping is only credited with what this stop mended', () => {
+  let n = 0;
+  for (const { rec: { frames: F }, said, game } of odd) for (const { key, text, i } of said) if (key === 'gather') {
+    n++;
+    let k = i; while (k && F[k - 1].speed < 0.3) k--;
+    const [, v, u] = text.match(/Spread: ([\d.]+) (c?m)/), at = Math.max(...F.slice(Math.max(0, k - 3), i + 1).map((f) => f.spread));
+    assert.ok(v / (u === 'cm' ? 100 : 1) < at + 0.06, `${game.level.name}: ${text} It was ${at.toFixed(2)} m when it began to stop.`);
+    assert.ok(F.slice(k, i + 1).some((f) => f.dropped), text);
+  }
+  assert.ok(n > 3, `${n} heard`);
+});
+
+test('several places are only spoken of where the floor began in several', () => {
+  for (const { game, rec, said } of odd) {
+    const l = lesson(rec, game, ['run', 'dark']), many = rec.frames[0].rooms;
+    if (many < 2) { assert.notEqual(l.id, 'rooms', game.level.name); assert.ok(!said.some((h) => h.key === 'rooms'), game.level.name); continue; }
+    const text = l.cards.map((c) => c.text).join(' '), end = rec.frames[l.at];
+    if (/began/.test(text)) assert.ok(text.includes(`in ${many} places`), text);
+    if (end.error > 0.5) assert.ok(!/reached something/.test(text), `left with the wrong place: ${text}`);
+  }
+});
+
+test('how long you ran is not cut short', () => {
+  for (const { game, rec } of odd) {
+    const l = lesson(rec, game, ['rooms', 'wet']);
+    if (l.id !== 'run') continue;
+    const F = rec.frames; let b = l.at; while (b + 1 < F.length && running(F[b + 1])) b++;
+    const said = l.cards[0].text.match(/You ran for ([\d.]+) s/);
+    if (said) assert.ok(Math.abs(said[1] - (b - l.a + 1) * R.DT) < 0.2, `${said[0]}, but it was ${((b - l.a + 1) * R.DT).toFixed(1)} s`);
+  }
+});
+
+test('the workbench counts beams per metre from the speed it really had', () => {
+  const l = new Lab({ ...USUAL, speed: 2 }, 1), last = [];
+  while (l.time < 30) {
+    const from = [...l.me.body.pose], f = l.tick(), to = l.me.body.pose;
+    last.push([f.fired, Math.hypot(to[0] - from[0], to[1] - from[1])]); if (last.length > 45) last.shift();
+    if (l.time < 4) continue;
+    const per = Number(l.why().match(/about (\d+) for each metre/)[1]), real = last.reduce((a, q) => a + q[0], 0) / last.reduce((a, q) => a + q[1], 0);
+    assert.ok(per > real * 0.7 && per < real * 1.4, `${per} said, ${real.toFixed(0)} real, at ${l.time.toFixed(1)} s`);
+  }
+});
+
+test('a hint that was cut off may be said again', () => {
+  const g = new Game(LEVELS[1], { seed: 1, particles: 200 }), rec = new Recorder(g.me), hints = new Hints(), heard = [];
+  while (g.state === 'play' && g.time < 60) { g.tick({ heading: Math.floor(g.time / 3) % 2 * Math.PI, throttle: R.RUN }); const h = hints.see(rec.note(g.time, g.feeling), g); if (h?.key === 'slip') { heard.push(h); hints.forget('slip'); } }
+  assert.ok(heard.length > 1 && !hints.seen.slip, `${heard.length}`);
+});

@@ -58,7 +58,7 @@ export class Lab {
     me.tick({ heading, throttle: Math.min(this.knobs.speed, 0.35 + left * 1.3) });
     this.time += R.DT;
     const fr = this.rec.note(this.time);
-    this.past.push([fr.spread, fr.error]); if (this.past.length > 45) this.past.shift();
+    this.past.push([fr.spread, fr.error, fr.fired, Math.hypot(me.body.pose[0] - x, me.body.pose[1] - y)]); if (this.past.length > 45) this.past.shift();
     return fr;
   }
 
@@ -72,10 +72,12 @@ export class Lab {
 
   // What the knobs do in this code. Always true, whatever the run looks like.
   why() {
-    const k = this.knobs, f = this.rec.last, per = f ? Math.round(f.fired / R.DT / Math.max(0.1, k.speed) / 10) * 10 : 0;
+    const k = this.knobs, sum = (i) => this.past.reduce((a, p) => a + p[i], 0);
+    // Over the last three seconds, corners and all: it is not always as fast as the knob says.
+    const fired = Math.round(sum(2) / Math.max(1, this.past.length)), per = Math.round(sum(2) / Math.max(0.1, sum(3)) / 10) * 10;
     const off = [
-      [Math.max(0, (k.speed - USUAL.speed) / 1.5), `The faster it goes, the wider each guess may slip, and the shorter the light: ${f?.fired ?? 0} beams a look, about ${per} for each metre.`],
-      [Math.abs(k.slip - 1) / 5, k.slip < 1 ? 'The wheels tell the truth now. It still allows for slip, because it cannot know.' : `The wheels slip ${k.slip} times as much, and it still expects the usual. The right place may be outside all its guesses.`],
+      [Math.max(0, (k.speed - USUAL.speed) / 1.5), `The faster it goes, the wider each guess may slip, and the shorter the light: lately ${fired} beams a look, about ${per} for each metre.`],
+      [Math.abs(k.slip - 1) / 5, k.slip < 1 ? 'The wheels are almost exactly right now. It still allows for slip, because it cannot know.' : `The wheels slip ${k.slip} times as much, and it still expects the usual. The right place may be outside all its guesses.`],
       [k.guesses < 300 ? (300 - k.guesses) / 300 : 0, `With ${k.guesses} guesses there are fewer places it can think of. If none is right, none can be copied.`],
       [(k.noise - 0.01) / 0.49, `Each beam is wrong by about ${cm(k.noise)}. It expects walls to match to about ${cm(R.GAME_FILTER.sigmaHit)}, so good guesses look bad too.`],
     ].sort((a, b) => b[0] - a[0]);

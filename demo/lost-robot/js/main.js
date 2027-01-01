@@ -35,7 +35,7 @@ let screen = 'title', game = null, pilot = null, run = null;
 let acc = 0, last = 0, reveal = null, said = new Set(), whisperUntil = 0, lowSaid = false, whisperKey = '';
 let rivalFrame = 0;
 let arrive = 0, leaving = 0; // s left of the way in, s since the end
-let rec = null, hints = null, thinking = false, thinkAt = 0, toldAt = 0, taught = null;
+let rec = null, hints = null, thinking = false, thinkAt = 0, toldAt = 0, taught = null, hinted = null;
 const SLOW = 0.35; // how fast time runs while you look at what it thinks
 const ARRIVE = 1.7, STRIKE = 0.6, LEAVE = 1.5;
 
@@ -49,7 +49,7 @@ function start(next) {
   else level = { ...raceFloor(), name: 'Race', battery: RACE.battery, line: 'The explorer has the same light, and never runs.' };
   run.try = (run.try || 0) + 1;
   game = new Game(level, { seed: params.has('seed') ? Number(params.get('seed')) : (Date.now() + run.try) % 100000, race: run.kind === 'race', losses: (run.kind === 'floor' ? save.data.losses[level.id] : run.losses) || 0 });
-  rec = new Recorder(game.me); hints = new Hints(save.data.hints); taught = null; think(false);
+  rec = new Recorder(game.me); hints = new Hints(save.data.hints); taught = null; hinted = null; think(false);
   const auto = params.get('auto'); // ?auto=vet or ?auto=0.7 plays by itself, for tests and screenshots
   pilot = auto === null ? null : auto === 'vet' ? new Veteran(game) : auto === 'new' ? new Newcomer(game, { seed: Number(params.get('seed')) || 1 }) : new Autopilot(game, { speed: Number(auto) || R.WALK });
   said = new Set(); lowSaid = false; whisperUntil = 0; acc = 0;
@@ -66,7 +66,7 @@ function start(next) {
   $('battery').setAttribute('aria-valuemax', Math.round(level.battery));
   show('play');
   $('whisper').classList.remove('show');
-  say(level.line || (game.person ? 'Someone is down here.' : 'Find the door.'), 5);
+  say(level.line || (game.person ? 'Someone is down here.' : 'Find the door.'), Math.max(5, 1 + (level.line || '').length * 0.055)); // time to read it
 }
 
 // A race needs some building between the start and the door.
@@ -125,6 +125,8 @@ const nextFloor = () => Math.max(0, LEVELS.findIndex((l) => !save.data.done.incl
 function say(text, seconds = 4, key = text) {
   if (!text || said.has(key)) return;
   said.add(key);
+  if (hinted && game.time < hinted.until - 1.5) hints.forget(hinted.key); // pushed aside before it was read
+  hinted = null;
   whisperKey = key;
   $('whisper').textContent = text;
   $('whisper').classList.remove('why');
@@ -140,6 +142,7 @@ function explain(frame) {
   whisperKey = ''; $('whisper').textContent = hint.text;
   $('whisper').classList.add('show', 'why');
   whisperUntil = game.time + 2.5 + hint.text.length * 0.045; // about how long it takes to read
+  hinted = { key: hint.key, until: whisperUntil };
 }
 
 // --- what it thinks ---
@@ -174,7 +177,7 @@ function tips() {
     if (moved > 2.2) say('Stand still, and the light opens up.', 5, 'still');
   }
   // Haste cannot be won at a walk, so it has to say how to run.
-  if (run.kind === 'floor' && run.index === 1 && game.time > 1.2 && game.runTime < 0.3 && Math.abs(game.me.body.v) < R.WALK * 1.2) {
+  if (run.kind === 'floor' && run.index === 1 && game.time > whisperUntil && game.runTime < 0.3 && Math.abs(game.me.body.v) < R.WALK * 1.2) {
     say(matchMedia('(pointer: coarse)').matches ? 'Drag further to run.' : 'Hold Shift, or drag further, to run.', 6, 'run');
   }
   if (game.nearDoor && game.me.exitSeen && !game.needsPerson && game.inside < R.RING_SHARE) say('Get all of you inside the ring.', 4, 'ring');
@@ -426,6 +429,7 @@ document.addEventListener('click', (e) => { if (e.target.closest('button')) soun
 window.addEventListener('keydown', (e) => {
   // The key that skips the reveal must not also press the focused button.
   if (screen === 'end' && (e.repeat || !reveal.told) && ['Enter', 'NumpadEnter', 'Space'].includes(e.code)) e.preventDefault();
+  if (screen === 'lesson' && e.repeat && ['Enter', 'NumpadEnter', 'Space'].includes(e.code)) e.preventDefault(); // a held key must not flip every page
   if (e.repeat) return;
   toldAll();
   if (e.code === 'Escape' || e.code === 'KeyP') { if (screen === 'play') pause(); else if (screen === 'paused') show('play'); }
