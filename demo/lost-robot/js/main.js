@@ -184,7 +184,7 @@ function tips() {
   if (run.kind === 'floor' && run.index === 0) {
     const [x, y] = game.start, moved = Math.hypot(game.me.pose[0] - x, game.me.pose[1] - y);
     if (game.time > 3.5 && moved < 0.3) say(matchMedia('(pointer: coarse)').matches ? 'Drag anywhere to move.' : 'Arrow keys, or drag, to move.', 6, 'move');
-    if (moved > 2.2 && quiet()) say('Stand still, and the light opens up.', 5, 'still');
+    if (moved > 2.2) say('Stand still, and the light opens up.', 5, 'still');
   }
   // Haste is about running, so it has to say how.
   if (run.kind === 'floor' && run.index === 1 && quiet() && game.runTime < 0.3 && Math.abs(game.me.body.v) < R.WALK * 1.2) {

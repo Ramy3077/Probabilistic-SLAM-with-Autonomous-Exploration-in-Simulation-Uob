@@ -83,7 +83,7 @@ export class Hints {
     }
     // What had to wait goes before what can be said any time.
     for (const [key, { text, at }] of this.waiting) {
-      if (game.time - at > PATIENCE) { this.waiting.delete(key); continue; }
+      if (game.time - at > PATIENCE || (key === 'one' && f.rooms > 1)) { this.waiting.delete(key); continue; }
       if (free && !found?.late) found = { key, text, late: text, waited: game.time - at };
     }
     if (found) { this.waiting.delete(found.key); this.last = found; this.said.add(found.key); this.seen[found.key] = (this.seen[found.key] || 0) + 1; }
