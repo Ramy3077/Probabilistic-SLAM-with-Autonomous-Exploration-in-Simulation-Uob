@@ -6,11 +6,11 @@ import { Autopilot, Veteran, Newcomer } from './autopilot.js';
 import { Renderer } from './render.js';
 import { Reveal } from './reveal.js';
 import { letter, wordPath } from './letters.js';
-import { ending } from './story.js';
+import { ending, swiftAsks, swiftSays } from './story.js';
 import { Sound } from './audio.js';
 import { Input } from './input.js';
 import { Recorder, cm } from './record.js';
-import { Hints } from './hints.js';
+import { Hints, QUIET, reading } from './hints.js';
 import { lesson } from './lessons.js';
 import { Replay, beams, guesses, average, GOOD } from './thought.js';
 import { Bench, keyOf } from './bench.js';
@@ -24,7 +24,7 @@ const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
 const params = new URLSearchParams(location.search);
 
 const save = (() => {
-  const blank = { done: [], depth: 0, sound: true, explain: true, hints: {}, losses: {}, lately: [] };
+  const blank = { done: [], depth: 0, sound: true, explain: true, hints: {}, losses: {}, swift: [], lately: [] };
   let data = blank;
   try { data = { ...blank, ...JSON.parse(localStorage.getItem('lost-robot') || '{}') }; } catch { /* private mode */ }
   return { data, write() { try { localStorage.setItem('lost-robot', JSON.stringify(data)); } catch { /* private mode */ } } };
@@ -100,6 +100,8 @@ function aim() {
   view.focus = screen === 'title' ? (narrow ? [0.5, 0.2] : [0.72, 0.5]) : game?.rival && narrow ? [0.5, 0.58] : [0.5, 0.5];
 }
 
+const BOLT = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 1.5 3.5 9h4l-1 5.5 6-7.5h-4z"/></svg>'; // filled once earned
+
 function home() {
   game = new Game(LEVELS[4], { seed: Math.floor(Math.random() * 1000), particles: 300 });
   pilot = new Autopilot(game);
@@ -108,12 +110,17 @@ function home() {
     const li = document.createElement('li'), b = document.createElement('button');
     b.innerHTML = `<i aria-hidden="true">${i + 1}</i>${l.name}`;
     b.dataset.done = save.data.done.includes(l.id);
-    if (b.dataset.done === 'true') b.setAttribute('aria-label', `${l.name}, done`);
+    const swift = save.data.swift.includes(l.id);
+    if (swift) b.insertAdjacentHTML('beforeend', `<span class="swift" data-got="true">${BOLT}</span>`);
+    if (b.dataset.done === 'true') b.setAttribute('aria-label', `${l.name}, done${swift ? ', swift' : ''}`);
     if (i === nextFloor()) b.dataset.next = true;
     b.onclick = () => start({ kind: 'floor', index: i });
     li.append(b);
     return li;
   }));
+  const asks = LEVELS.find((l) => l.swift && save.data.done.includes(l.id));
+  $('swift').hidden = !asks;
+  if (asks) { $('swift').dataset.got = save.data.swift.includes(asks.id); $('swift').innerHTML = `${BOLT}<span>Swift: ${swiftAsks(asks)}</span>`; }
   const next = nextFloor();
   $('begin').textContent = next === 0 ? 'Begin' : 'Continue';
   $('best').textContent = save.data.depth ? `Deepest floor reached: ${save.data.depth}` : '';
@@ -134,14 +141,17 @@ function say(text, seconds = 4, key = text) {
   whisperUntil = game.time + seconds;
 }
 
+// Warnings and news above are said at once. Tips and hints leave some quiet first.
+const quiet = () => game.time > whisperUntil + QUIET;
+
 // Why it is happening: quieter, and only when nothing else is being said.
 function explain(frame) {
   if (!save.data.explain) return;
-  const hint = hints.see(frame, game, game.time > whisperUntil + 0.4 && game.dock < 0.05 && game.state === 'play');
+  const hint = hints.see(frame, game, quiet() && game.dock < 0.05 && game.state === 'play');
   if (!hint) return;
   whisperKey = ''; $('whisper').textContent = hint.text;
   $('whisper').classList.add('show', 'why');
-  whisperUntil = game.time + 2.5 + hint.text.length * 0.045; // about how long it takes to read
+  whisperUntil = game.time + reading(hint.text);
   hinted = { key: hint.key, until: whisperUntil };
 }
 
@@ -174,10 +184,10 @@ function tips() {
   if (run.kind === 'floor' && run.index === 0) {
     const [x, y] = game.start, moved = Math.hypot(game.me.pose[0] - x, game.me.pose[1] - y);
     if (game.time > 3.5 && moved < 0.3) say(matchMedia('(pointer: coarse)').matches ? 'Drag anywhere to move.' : 'Arrow keys, or drag, to move.', 6, 'move');
-    if (moved > 2.2) say('Stand still, and the light opens up.', 5, 'still');
+    if (moved > 2.2 && quiet()) say('Stand still, and the light opens up.', 5, 'still');
   }
-  // Haste cannot be won at a walk, so it has to say how to run.
-  if (run.kind === 'floor' && run.index === 1 && game.time > whisperUntil && game.runTime < 0.3 && Math.abs(game.me.body.v) < R.WALK * 1.2) {
+  // Haste is about running, so it has to say how.
+  if (run.kind === 'floor' && run.index === 1 && quiet() && game.runTime < 0.3 && Math.abs(game.me.body.v) < R.WALK * 1.2) {
     say(matchMedia('(pointer: coarse)').matches ? 'Drag further to run.' : 'Hold Shift, or drag further, to run.', 6, 'run');
   }
   if (game.nearDoor && game.me.exitSeen && !game.needsPerson && game.inside < R.RING_SHARE) say('Get all of you inside the ring.', 4, 'ring');
@@ -190,7 +200,7 @@ function hear(e) {
   if (e.type === 'found') view.robot.cheer();
   if (e.type === 'exitSeen' && !game.returning) say(game.needsPerson ? 'A door. Not without them.' : 'That is the door.', 3.5);
   if (e.type === 'feel' && e.to === 'lost' && !game.dark) say(game.me.modes.length > 1 ? 'You could be any of these.' : 'You are not sure any more. Stop and look.', 4, 'lost');
-  if (e.type === 'feel' && e.to === 'sure' && whisperKey === 'lost') whisperUntil = 0;
+  if (e.type === 'feel' && e.to === 'sure' && whisperKey === 'lost') whisperUntil = Math.min(whisperUntil, game.time);
   if (e.type === 'found') say(game.returning ? 'They follow you. Take them back.' : 'They follow you. Find the door.', 4.5);
   if (e.type === 'wrongDoor') say('The door should be here.', 4);
   if (e.type === 'lampOff') say('Dark. The wheels are all you have.', 3);
@@ -236,12 +246,16 @@ function finish() {
   rec.stop(); think(false);
   taught = save.data.explain && !game.rival ? lesson(rec, game, save.data.lately) : null;
   if (taught) save.data.lately = [taught.id, ...save.data.lately].slice(0, 2);
+  const swift = run.kind === 'floor' && won && game.level.swift;
+  if (swift && s.swift && !save.data.swift.includes(game.level.id)) save.data.swift.push(game.level.id);
   save.write();
   const told = ending(game, run.kind);
   letter($('endTitle'), told.title);
   $('endLine').textContent = told.line;
   $('endAdvice').textContent = told.advice;
   $('endAdvice').hidden = !told.advice;
+  $('endSwift').hidden = !swift;
+  if (swift) { $('endSwift').dataset.got = s.swift; $('endSwift').lastChild.textContent = swiftSays(game.level, s); }
   const facts = [['Time', `${s.time.toFixed(0)} s`], ['Walls right', `${Math.round(s.wallsRight * 100)}%`], ['Time lost', `${s.lostTime.toFixed(0)} s`], ['Knocks', s.bumps]];
   if (won && !game.rival) facts.splice(1, 0, ['Battery left', Math.round(s.battery)]);
   $('facts').replaceChildren(...facts.map(([k, v]) => {

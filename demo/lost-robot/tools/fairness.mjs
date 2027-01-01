@@ -36,10 +36,11 @@ export class Person {
 }
 
 export function trial(level, seed, opts) {
-  const g = new Game(level, { seed, particles: 300 });
+  const g = new Game(level, { seed, particles: 300, losses: opts.losses || 0 });
   const p = opts.perfect ? new Veteran(g, opts) : new Person(g, { ...opts, seed });
   while (g.state === 'play') { g.tick(p.command()); g.drain(); }
-  return { won: g.state === 'won', time: g.time, bumps: g.bumps, left: g.battery };
+  const { used, swift } = g.summary();
+  return { won: g.state === 'won', time: g.time, bumps: g.bumps, left: g.battery, used: g.state === 'won' ? used : Infinity, swift };
 }
 
 const ROWS = [
@@ -69,6 +70,6 @@ if (!isMainThread && workerData?.fairness) {
   console.log(`${level.name}, battery ${level.battery}, ${seeds} seeds each`);
   ROWS.forEach(([name], r) => {
     const t = out[r], wins = t.filter((x) => x.won), p = wins.length / t.length, mid = wins.map((x) => x.time).sort((a, b) => a - b)[wins.length >> 1];
-    console.log(`${name.padEnd(30)} won ${String(wins.length).padStart(2)}/${t.length}  within 3 tries ${String(Math.round((1 - (1 - p) ** 3) * 100)).padStart(3)}%  median win ${mid ? mid.toFixed(0) + ' s' : '-'}  knocks ${(t.reduce((a, x) => a + x.bumps, 0) / t.length).toFixed(1)}`);
+    console.log(`${name.padEnd(30)} won ${String(wins.length).padStart(2)}/${t.length}  within 3 tries ${String(Math.round((1 - (1 - p) ** 3) * 100)).padStart(3)}%  median win ${mid ? mid.toFixed(0) + ' s' : '-'}  knocks ${(t.reduce((a, x) => a + x.bumps, 0) / t.length).toFixed(1)}${level.swift ? `  swift ${t.filter((x) => x.swift).length}/${t.length}, least used ${Math.min(...t.map((x) => x.used)).toFixed(1)}` : ''}`);
   });
 }

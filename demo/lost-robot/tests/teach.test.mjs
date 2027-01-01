@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { LEVELS } from '../js/levels.js';
 import { Game } from '../js/game.js';
 import { Newcomer } from '../js/autopilot.js';
-import { Recorder, running, BEAM } from '../js/record.js';
-import { Hints, HINTS } from '../js/hints.js';
+import { Recorder, running, cm, BEAM } from '../js/record.js';
+import { Hints, HINTS, QUIET, reading } from '../js/hints.js';
 import { lesson } from '../js/lessons.js';
 import { Lab, TRIES, USUAL } from '../js/lab.js';
 import { sampleMotion } from '../js/filter.js';
@@ -191,4 +191,40 @@ test('a hint that was cut off may be said again', () => {
   const g = new Game(LEVELS[1], { seed: 1, particles: 200 }), rec = new Recorder(g.me), hints = new Hints(), heard = [];
   while (g.state === 'play' && g.time < 60) { g.tick({ heading: Math.floor(g.time / 3) % 2 * Math.PI, throttle: R.RUN }); const h = hints.see(rec.note(g.time, g.feeling), g); if (h?.key === 'slip') { heard.push(h); hints.forget('slip'); } }
   assert.ok(heard.length > 1 && !hints.seen.slip, `${heard.length}`);
+});
+
+test('hints leave quiet between them, and what had to wait is still true when it is said', () => {
+  let waited = 0;
+  for (const l of LEVELS) for (const s of [1, 2, 3]) {
+    const game = new Game(l, { seed: s, particles: 200 }), who = new Newcomer(game, { seed: s }), rec = new Recorder(game.me), hints = new Hints();
+    let until = 5;
+    while (game.state === 'play') {
+      game.tick(who.command()); game.drain();
+      const f = rec.note(game.time, game.feeling), free = game.time > until + QUIET, h = hints.see(f, game, free);
+      if (!h) continue;
+      assert.ok(free, h.text);
+      until = game.time + reading(h.text);
+      if (h.waited === undefined) continue;
+      waited++;
+      assert.ok(h.waited <= 12, `${h.text} after ${h.waited.toFixed(1)} s`);
+      const then = rec.frames.find((q) => Math.abs(q.time - (game.time - h.waited)) < R.DT / 2);
+      if (h.key === 'gather') assert.ok(then.speed < 0.05 && then.fired === R.BEAMS && plain(h.text).endsWith(`then ${plain(cm(then.spread))}.`), h.text);
+      if (h.key === 'hold') assert.ok(!then.drew && then.spread > R.GAME_FILTER.mapMaxSpread, h.text);
+      if (h.key === 'slip' || h.key === 'few') assert.ok(running(then) && then.spread > R.SURE, h.text);
+      if (h.key === 'blind') assert.ok(!then.fired, h.text);
+      if (h.key === 'misfit') assert.ok(then.dropped, h.text);
+    }
+  }
+  assert.ok(waited > 5, `${waited} waited`);
+});
+
+test('a hint cut off by a warning waits for its turn, in words that are still true', () => {
+  const g = new Game(LEVELS[1], { seed: 1, particles: 200 }), rec = new Recorder(g.me), hints = new Hints();
+  let cut = null, back = null;
+  while (g.state === 'play' && g.time < 40 && !back) {
+    g.tick(cut ? { heading: null, throttle: 0 } : { heading: 0, throttle: R.RUN });
+    const h = hints.see(rec.note(g.time, g.feeling), g, !cut || g.time > cut + 8);
+    if (h?.key === 'slip' && !cut) { cut = g.time; hints.forget('slip'); } else if (h?.key === 'slip') back = h;
+  }
+  assert.match(back?.text || '', /drifted apart/);
 });

@@ -4,6 +4,11 @@ import * as R from './rules.js';
 
 const m = (v) => `${v.toFixed(1)} m`, s = (v) => `${Math.round(v)} s`;
 
+// A mark for running well, on the floors that have one. Nothing depends on it.
+export const swiftAsks = (level) => `run ${level.name} on ${level.swift} battery or less.`;
+export const swiftSays = (level, f) => (f.swift ? `Swift: you used ${Math.ceil(f.used)} battery. It asks for ${level.swift} or less.`
+  : f.used <= level.swift ? 'Swift is for running. You walked.' : `Swift asks for ${level.swift} battery or less. You used ${Math.ceil(f.used)}.`);
+
 export function ending(game, kind) {
   const f = game.summary(), won = game.state === 'won';
   const worst = f.worstError > 0.3 ? `At worst, you were ${m(f.worstError)} from where you thought.` : 'You always knew where you were.';

@@ -61,6 +61,13 @@ button.link:hover { color: var(--text); }
 .floors button[data-next] i { border-color: var(--lamp); color: var(--lamp); }
 .floors button[data-done="true"] i { border: 2px solid var(--door); border-radius: 50%; corner-shape: round; color: var(--door); }
 
+/* A mark for running well: an outline until it is earned. */
+.swift { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 14px; color: var(--dim); }
+.swift svg { flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: round; }
+.swift[data-got="true"] { color: var(--lamp); }
+.swift[data-got="true"] svg { fill: currentColor; }
+.floors .swift { position: absolute; left: 33px; top: 6px; padding: 0 3px; background: var(--ink); }
+
 /* In play. */
 .hud { position: fixed; inset: 0; pointer-events: none; }
 .hud button { pointer-events: auto; }
@@ -112,6 +119,7 @@ button.link:hover { color: var(--text); }
 .end { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto; gap: 14px; justify-items: center; pointer-events: none; }
 .end > * { pointer-events: auto; }
 .end header { display: grid; justify-items: center; text-align: center; }
+#endSwift { margin-top: 5px; }
 .end .lettering { font-size: clamp(34px, 4vw, 52px); color: var(--lamp); margin: 4px 0 14px; justify-content: center; }
 #endLine, #endAdvice { margin: 0; font-size: clamp(16px, 1.35vw, 19px); text-wrap: balance; max-width: 40em; }
 #endAdvice { color: var(--amber); margin-top: 3px; }
@@ -130,8 +138,8 @@ button.link:hover { color: var(--text); }
 .facts dd { margin: 0; font-size: 21px; font-variant-numeric: tabular-nums; }
 .end .actions { justify-content: center; }
 /* While it is being told there is only the title, the two buildings and the way on. */
-#endLine, #endAdvice, .facts, .reveal-tools { transition: opacity 0.9s; }
-.telling #endLine, .telling #endAdvice, .telling .facts, .telling .reveal-tools .seg { opacity: 0; }
+#endLine, #endAdvice, #endSwift, .facts, .reveal-tools { transition: opacity 0.9s; }
+.telling #endLine, .telling #endAdvice, .telling #endSwift, .telling .facts, .telling .reveal-tools .seg { opacity: 0; }
 .noscript { position: fixed; inset: auto 24px 24px; }
 
 @media (max-width: 640px) {

@@ -14,7 +14,7 @@ export const LEVELS = [
     ],
   },
   {
-    id: 'haste', name: 'Haste', battery: 90,
+    id: 'haste', name: 'Haste', battery: 90, swift: 35, // battery used, and only by running: a flawless walk needs just about that
     line: 'Running is quick, but the light shrinks and the wheels slip. Run a little, then stop and look.',
     map: [
       '+---+---+---+---+---+---+---+',

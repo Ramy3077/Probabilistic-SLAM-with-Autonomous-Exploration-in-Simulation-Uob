@@ -153,7 +153,31 @@ await Promise.all([
     const t = await open('hints', '?floor=haste&seed=4&auto=new');
     await t.until(() => document.querySelector('#whisper.why.show'), 60000);
     check('it says why, when it happens', true, await t.page.textContent('#whisper'));
-    await t.shot('why'); await t.done();
+    await t.shot('why');
+    // When each line comes and goes, in the game's own time.
+    await t.state(() => { window.lines = []; let was = ''; const w = document.querySelector('#whisper'), look = () => { const now = w.classList.contains('show') ? w.textContent : ''; if (now !== was && lostRobot.screen === 'play') lines.push([lostRobot.game.time, now, w.classList.contains('why')]); was = now; }; was = w.textContent; new MutationObserver(look).observe(w, { attributes: true, childList: true }); });
+    await t.until(() => lostRobot.screen !== 'play', 150000);
+    const lines = await t.state(() => window.lines), gaps = lines.flatMap(([at, text, why], i) => (why && text && i ? [lines[i - 1][1] ? 0 : at - lines[i - 1][0]] : []));
+    check('hints leave about 4 s of quiet before them', gaps.length > 2 && Math.min(...gaps) > 3.8, gaps.map((g) => g.toFixed(1)).join(' '));
+    await t.done();
+  })(),
+  ...[['vet', true], ['0.7', false]].map(async ([auto, got]) => {
+    const t = await open(`swift-${got}`, `?floor=haste&seed=3&auto=${auto}`, { phone: got });
+    await t.until(() => lostRobot.screen === 'end' && !document.body.classList.contains('telling'), 150000);
+    await t.page.waitForTimeout(1200); await t.shot('end');
+    const on = await t.state(() => [lostRobot.game.state, document.querySelector('#endSwift').dataset.got]);
+    check(got ? 'running Haste earns the swift mark' : 'walking Haste wins, without the swift mark', on[0] === 'won' && on[1] === String(got), await t.page.textContent('#endSwift'));
+    await t.page.click('#home'); await t.page.waitForTimeout(1500); await t.shot('floors');
+    check('the floor list says what the mark asks for', await t.state(() => document.querySelectorAll('.floors .swift').length) === (got ? 1 : 0), await t.page.textContent('#swift'));
+    check('and the title keeps its size', await t.state(() => document.querySelector('.title h1, h1').getBoundingClientRect().height) > 60);
+    await t.done();
+  }),
+  (async () => {
+    const t = await open('warn', '?floor=haste&seed=1');
+    await t.until(() => lostRobot.game.time > 0.5);
+    await t.state(() => lostRobot.game.emit('feel', { to: 'lost' }));
+    await t.until(() => /Stop and look\.$/.test(document.querySelector('#whisper').textContent) && /not sure/.test(document.querySelector('#whisper').textContent), 3000);
+    check('a warning does not wait for quiet', true); await t.done();
   })(),
   (async () => {
     const t = await open('quiet', '?floor=haste&seed=4&auto=new');
@@ -188,10 +212,10 @@ await Promise.all([
     check('the race ends and shows both maps', true, await t.page.textContent('#endTitle'));
     await t.done();
   })(),
-  // Haste cannot be won at a walk: a newcomer has to be told how to run.
+  // Haste is about running: a newcomer has to be told how.
   ...[false, true].map(async (phone) => {
     const t = await open(phone ? 'hint-touch' : 'hint-keys', '?floor=haste&seed=1', { phone });
-    await t.until(() => /shift|further/i.test(document.querySelector('#whisper').textContent), 12000);
+    await t.until(() => /shift|further/i.test(document.querySelector('#whisper').textContent), 30000);
     const said = await t.page.textContent('#whisper');
     check(`Haste says how to run, ${phone ? 'touch' : 'keys'}`, (phone ? /drag further/i : /shift/i).test(said), said);
     await t.done();
