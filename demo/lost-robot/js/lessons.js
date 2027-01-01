@@ -35,7 +35,7 @@ const FIND = {
     return {
       a: s.a, b: k, at: k, score: 2 + s.score * 4, title: 'Why speed confuses it',
       cards: [
-        { show: ['guesses'], text: `You ran for ${secs(to.time - from.time + R.DT)}. Each arrowhead is a guess of where you were. They went from a spread of ${cm(from.spread)} to ${cm(to.spread)}.` },
+        { show: ['guesses'], text: `You ran. Each arrowhead is a guess of where you were. In ${secs(to.time - from.time + R.DT)} they went from a spread of ${cm(from.spread)} to ${cm(to.spread)}.` },
         { show: ['guesses'], text: 'It counts wheel turns, but wheels slip. So each guess moves a little differently, and the faster you go, the bigger that difference.' },
         { show: ['guesses', 'beams'], text: `The laser should correct that. But running dims it: about ${few} beams a look, not ${R.BEAMS}. With the speed, that left about ${per} beams for each metre. Walking gives about ${usual}.` },
       ],
@@ -92,6 +92,7 @@ const FIND = {
   },
   // Several places at once.
   rooms(F) {
+    if (F[0].rooms < 2) return null; // it knew where it began: the rest would not be true
     let k = -1; for (let i = 1; i < F.length; i++) if (F[i - 1].rooms > 1 && F[i].rooms === 1) { k = i; }
     if (k < 0) {
       if (F.length < 30 || F[F.length - 1].rooms < 2) return null;
@@ -100,12 +101,14 @@ const FIND = {
         { show: ['guesses'], text: `When the battery died, the guesses still stood in ${F[b].rooms} places.` },
         { show: ['guesses', 'beams'], text: 'Rooms that look the same from inside score the same. Looking longer cannot choose between them. Going where they differ can.' }] };
     }
-    const most = Math.max(...F.slice(0, k).map((f) => f.rooms));
+    // Left with the right place after driving, the light decided it. Otherwise it may have been luck.
+    const settled = F[k].fired && F[k].error < 0.5 && Math.hypot(F[k].real[0] - F[0].real[0], F[k].real[1] - F[0].real[1]) > 1;
     return {
       a: Math.max(0, k - 50), b: Math.min(F.length - 1, k + 6), at: k, score: 3, title: 'More than one place at once',
       cards: [
-        { show: ['guesses'], hold: 0, text: `You began with guesses in ${most} places. From inside, those places look the same, so no beam could choose between them.` },
-        { show: ['guesses', 'beams'], text: `After ${secs(F[k].time)} the light reached something that fits only one of them. The guesses in the others scored badly and were dropped.` },
+        { show: ['guesses'], hold: 0, text: `You began with guesses in ${F[0].rooms} places. From inside, those places look the same, so no beam could choose between them.` },
+        { show: ['guesses', 'beams'], text: settled ? `After ${secs(F[k].time)} the light reached something that fits only one of them. The guesses in the others scored badly and were dropped.`
+          : `After ${secs(F[k].time)} only one place was left. Guesses are dropped and copied partly by chance. So while places look alike, one of them can win by luck.` },
         { show: ['guesses', 'real'], text: F[k].error < 0.5 ? 'What was left was right. You were there.' : `What was left was wrong, by ${cm(F[k].error)}. It can be sure and mistaken.` },
       ],
     };
