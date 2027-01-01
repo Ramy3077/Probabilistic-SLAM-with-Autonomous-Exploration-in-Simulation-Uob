@@ -29,7 +29,15 @@
       <figcaption><b>The explorer</b> <span id="rivalSays"></span></figcaption>
     </figure>
     <div id="arrive" class="arrive" aria-hidden="true"><p id="arriveNumber"></p><p id="arriveName" class="lettering"></p></div>
+    <aside id="thoughts" class="thoughts" aria-label="What the robot thinks" hidden>
+      <p><svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M4 5l8 4-8 4zM13 12l8 4-8 4z"/></svg><span><b>Guesses</b> <span id="tGuesses"></span></span></p>
+      <p><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20L18 5M2 20L21 14"/><circle class="solid" cx="18" cy="5" r="2.6"/><circle class="solid" cx="21" cy="14" r="2.6"/></svg><span><b>Beams</b> <span id="tBeams"></span></span></p>
+      <p><svg viewBox="0 0 24 24" aria-hidden="true"><circle class="solid" cx="5" cy="12" r="2.8"/><path d="M15 8l7 8M22 8l-7 8"/></svg><span><b>Fit</b> <span id="tFit"></span></span></p>
+      <p><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H11M4 4v9"/><circle class="dashed" cx="7" cy="18" r="4"/></svg><span><b>Map</b> <span id="tMap"></span></span></p>
+      <p class="aside">Time runs slowly while you look.</p>
+    </aside>
     <p id="whisper" class="whisper" role="status"></p>
+    <button id="think" class="think" aria-pressed="false" aria-label="See what the robot thinks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12c3-5 6.5-7 10-7s7 2 10 7c-3 5-6.5 7-10 7s-7-2-10-7z"/><circle cx="12" cy="12" r="3"/></svg><span>Think</span><kbd>T</kbd></button>
     <div class="feel" id="feel" data-feel="sure">
       <svg viewBox="-16 -16 32 32" aria-hidden="true"><rect x="-6" y="-6" width="12" height="12" rx="3"/><rect x="-6" y="-6" width="12" height="12" rx="3"/><rect x="-6" y="-6" width="12" height="12" rx="3"/></svg>
       <span id="feelWord">Sure</span>
@@ -42,21 +50,22 @@
     <div class="actions">
       <button id="begin" class="primary">Begin</button>
       <button id="endless">Endless</button>
+      <button id="bench">Workbench</button>
       <button id="race">Race the explorer</button>
     </div>
     <ol id="floors" class="floors" aria-label="Floors"></ol>
-    <div class="foot"><button id="sound" class="link" aria-pressed="true">Sound on</button><p id="best" class="small"></p></div>
+    <div class="foot"><button id="sound" class="link" aria-pressed="true">Sound on</button><button id="explain" class="link" aria-pressed="true">Explanations on</button><p id="best" class="small"></p></div>
   </main>
 
   <section id="paused" class="screen paused" hidden aria-label="Paused">
     <h2 class="lettering" id="pausedTitle">Paused</h2>
-    <p class="keys">Arrow keys or drag to move. Shift, or drag further, to run.<br>Standing still opens the light. Running nearly closes it.<br>The door opens when all of you is inside its ring.</p>
+    <p class="keys">Arrow keys or drag to move. Shift, or drag further, to run.<br>Standing still opens the light. Running nearly closes it.<br>The door opens when all of you is inside its ring.<br>Hold or tap T, or the Think button, to see what the robot thinks.</p>
     <div class="actions">
       <button id="resume" class="primary">Go on</button>
       <button id="restart">Start this floor again</button>
       <button id="quit">Leave</button>
     </div>
-    <button id="sound2" class="link" aria-pressed="true">Sound on</button>
+    <div class="foot"><button id="sound2" class="link" aria-pressed="true">Sound on</button><button id="explain2" class="link" aria-pressed="true">Explanations on</button></div>
   </section>
 
   <section id="end" class="screen end" hidden aria-label="What really happened">
@@ -87,6 +96,35 @@
       <button id="again">Again</button>
       <button id="home">Leave</button>
     </div>
+  </section>
+
+  <section id="lesson" class="screen lesson" hidden aria-labelledby="lessonTitle">
+    <header><p id="lessonFrom" class="small"></p><h2 id="lessonTitle" class="lettering"></h2></header>
+    <div class="reveal-space" id="lessonSpace" role="img" aria-label="A moment of your run, replayed"></div>
+    <div class="lesson-words"><p id="lessonText" aria-live="polite"></p><ul id="lessonKey" class="key"></ul></div>
+    <div class="actions">
+      <button id="lessonNext" class="primary">Next</button>
+      <button id="lessonTry">Try it yourself</button>
+      <button id="lessonSkip">Skip</button>
+    </div>
+    <ol id="lessonDots" class="dots" aria-hidden="true"></ol>
+  </section>
+
+  <section id="lab" class="screen lab" hidden aria-labelledby="labTitle">
+    <header><h2 id="labTitle" class="lettering"></h2><p class="small">The same robot and filter. Turn a knob and see what breaks.</p></header>
+    <div class="reveal-space" id="labSpace" role="img" aria-label="The robot going round a small building"></div>
+    <div class="lab-side">
+      <div class="seg" id="labTries" role="group" aria-label="Things to try"></div>
+      <div id="labKnobs" class="knobs"></div>
+      <div class="lab-say"><p id="labVerdict" role="status"></p><p id="labWhy"></p></div>
+      <dl class="facts">
+        <div><dt>It thinks it is within</dt><dd id="labSpread"></dd></div>
+        <div><dt>It is really off by</dt><dd id="labError"></dd></div>
+        <div><dt>Walls drawn right</dt><dd id="labWalls"></dd></div>
+      </dl>
+      <div class="actions"><button id="labAgain">Start over</button><button id="labBack" class="primary">Back</button></div>
+    </div>
+    <ul id="labKey" class="key"></ul>
   </section>
 
   <noscript><p class="noscript">Lost Robot needs JavaScript.</p></noscript>

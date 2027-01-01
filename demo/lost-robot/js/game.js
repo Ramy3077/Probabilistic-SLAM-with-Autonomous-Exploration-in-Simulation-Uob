@@ -27,6 +27,7 @@ export class Agent {
     this.dock = 0;
     this.still = 0;
     this.plan = plan;
+    this.wheels = 0;
   }
 
   get pose() { return this.filter.pose; }
@@ -42,6 +43,7 @@ export class Agent {
     const { body, filter } = this;
     body.drive(cmd, filter.pose[2], R.DT);
     const [vl, vr] = body.advance(R.DT);
+    this.wheels = (vl + vr) / 2;
     // Wheels and laser share the power: the faster you go, the less you see.
     const s = Math.abs(body.v);
     const want = s <= R.WALK
@@ -79,7 +81,7 @@ export class Agent {
 }
 
 export class Game {
-  constructor(level, { seed = 1, race = false, particles = 500 } = {}) {
+  constructor(level, { seed = 1, race = false, particles = 500, losses = 0 } = {}) {
     this.level = level;
     this.race = race;
     const world = this.world = parseMap(level.map);
@@ -98,7 +100,9 @@ export class Game {
       this.rival = new Agent(world, start, seed * 17 + 3, { particles: 200 });
       this.rival.brain = new Explorer(this.rival.grid, { speed: 0.5 }); // the project's v_max
     }
-    this.capacity = this.battery = level.battery;
+    // A floor that has beaten you gives you a fuller battery next time.
+    this.extra = race ? 0 : Math.min(R.HELP_MOST, losses * R.HELP);
+    this.capacity = this.battery = Math.round(level.battery * (1 + this.extra));
     this.time = 0;
     this.state = 'play';
     this.reason = '';

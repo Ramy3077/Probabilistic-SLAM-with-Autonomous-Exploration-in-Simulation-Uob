@@ -13,6 +13,9 @@ export const LOST = 0.32;        // m of spread
 export const COMMIT_AFTER = 1.4; // s of standing still before drawing the map from a guess
 export const COMMIT_SPREAD = 0.7;
 
+export const HELP = 0.2;         // more battery for each loss on the same floor
+export const HELP_MOST = 0.6;    // and no more than this
+
 // The project's filter with wider noise: this robot's wheels are worse, and
 // beams are treated as less independent. The model itself is unchanged.
 export const GAME_FILTER = {

@@ -2,13 +2,18 @@
 import { LEVELS } from './levels.js';
 import { generateFloor } from './generator.js';
 import { Game } from './game.js';
-import { Autopilot, Veteran } from './autopilot.js';
+import { Autopilot, Veteran, Newcomer } from './autopilot.js';
 import { Renderer } from './render.js';
 import { Reveal } from './reveal.js';
 import { letter, wordPath } from './letters.js';
 import { ending } from './story.js';
 import { Sound } from './audio.js';
 import { Input } from './input.js';
+import { Recorder, cm } from './record.js';
+import { Hints } from './hints.js';
+import { lesson } from './lessons.js';
+import { Replay, beams, guesses, average, GOOD } from './thought.js';
+import { Bench, keyOf } from './bench.js';
 import * as R from './rules.js';
 
 const $ = (id) => document.getElementById(id);
@@ -19,7 +24,7 @@ const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
 const params = new URLSearchParams(location.search);
 
 const save = (() => {
-  const blank = { done: [], depth: 0, sound: true };
+  const blank = { done: [], depth: 0, sound: true, explain: true, hints: {}, losses: {}, lately: [] };
   let data = blank;
   try { data = { ...blank, ...JSON.parse(localStorage.getItem('lost-robot') || '{}') }; } catch { /* private mode */ }
   return { data, write() { try { localStorage.setItem('lost-robot', JSON.stringify(data)); } catch { /* private mode */ } } };
@@ -30,6 +35,8 @@ let screen = 'title', game = null, pilot = null, run = null;
 let acc = 0, last = 0, reveal = null, said = new Set(), whisperUntil = 0, lowSaid = false, whisperKey = '';
 let rivalFrame = 0;
 let arrive = 0, leaving = 0; // s left of the way in, s since the end
+let rec = null, hints = null, thinking = false, thinkAt = 0, toldAt = 0, taught = null;
+const SLOW = 0.35; // how fast time runs while you look at what it thinks
 const ARRIVE = 1.7, STRIKE = 0.6, LEAVE = 1.5;
 
 // --- starting things ---
@@ -41,17 +48,19 @@ function start(next) {
   else if (run.kind === 'endless') level = generateFloor(run.seed, run.depth);
   else level = { ...raceFloor(), name: 'Race', battery: RACE.battery, line: 'The explorer has the same light, and never runs.' };
   run.try = (run.try || 0) + 1;
-  game = new Game(level, { seed: params.has('seed') ? Number(params.get('seed')) : (Date.now() + run.try) % 100000, race: run.kind === 'race' });
+  game = new Game(level, { seed: params.has('seed') ? Number(params.get('seed')) : (Date.now() + run.try) % 100000, race: run.kind === 'race', losses: (run.kind === 'floor' ? save.data.losses[level.id] : run.losses) || 0 });
+  rec = new Recorder(game.me); hints = new Hints(save.data.hints); taught = null; think(false);
   const auto = params.get('auto'); // ?auto=vet or ?auto=0.7 plays by itself, for tests and screenshots
-  pilot = auto === null ? null : auto === 'vet' ? new Veteran(game) : new Autopilot(game, { speed: Number(auto) || R.WALK });
+  pilot = auto === null ? null : auto === 'vet' ? new Veteran(game) : auto === 'new' ? new Newcomer(game, { seed: Number(params.get('seed')) || 1 }) : new Autopilot(game, { speed: Number(auto) || R.WALK });
   said = new Set(); lowSaid = false; whisperUntil = 0; acc = 0;
   view.reset(); input.clear(); sound.start();
   letter($('floor'), level.name);
   letter($('arriveName'), level.name);
-  $('arriveNumber').textContent = run.kind === 'floor' ? `Floor ${run.index + 1} of ${LEVELS.length}` : run.kind === 'race' ? 'First to the door' : 'Endless';
+  const number = run.kind === 'floor' ? `Floor ${run.index + 1} of ${LEVELS.length}` : run.kind === 'race' ? 'First to the door' : 'Endless';
+  $('arriveNumber').textContent = game.extra ? `${number}. A fuller battery this time.` : number;
   arrive = ARRIVE; leaving = 0; $('hud').classList.remove('leaving'); $('arrive').className = 'arrive in';
   sound.event({ type: 'arrive' });
-  $('rival').hidden = !game.rival;
+  $('rival').hidden = !game.rival; $('think').hidden = !!game.rival;
   $('hud').classList.toggle('race', !!game.rival);
   $('battery').hidden = !!game.rival; // a race is decided by the door
   $('battery').setAttribute('aria-valuemax', Math.round(level.battery));
@@ -71,16 +80,17 @@ function raceFloor() {
 function show(name) {
   screen = name;
   aim();
-  if (view.sharp !== (name === 'end')) { view.sharp = name === 'end'; view.resize(); }
+  const sharp = name === 'end' || name === 'lesson';
+  if (view.sharp !== sharp) { view.sharp = sharp; view.resize(); }
   document.body.dataset.screen = name;
   $('title').hidden = name !== 'title';
   $('hud').hidden = name !== 'play' && name !== 'paused';
   $('paused').hidden = name !== 'paused';
-  $('end').hidden = name !== 'end';
+  $('end').hidden = name !== 'end'; $('lesson').hidden = name !== 'lesson'; $('lab').hidden = name !== 'lab';
   input.active = name === 'play';
   if (name !== 'play') { input.clear(); sound.hush(); }
   document.body.classList.toggle('telling', name === 'end' && !calm.matches);
-  const focus = { title: 'begin', paused: 'resume', end: 'next' }[name];
+  const focus = { title: 'begin', paused: 'resume', end: 'next', lesson: 'lessonNext', lab: 'labBack' }[name];
   if (focus) $(focus).focus({ preventScroll: true }); else document.activeElement?.blur?.();
 }
 
@@ -117,8 +127,44 @@ function say(text, seconds = 4, key = text) {
   said.add(key);
   whisperKey = key;
   $('whisper').textContent = text;
+  $('whisper').classList.remove('why');
   $('whisper').classList.add('show');
   whisperUntil = game.time + seconds;
+}
+
+// Why it is happening: quieter, and only when nothing else is being said.
+function explain(frame) {
+  if (!save.data.explain) return;
+  const hint = hints.see(frame, game, game.time > whisperUntil + 0.4 && game.dock < 0.05 && game.state === 'play');
+  if (!hint) return;
+  whisperKey = ''; $('whisper').textContent = hint.text;
+  $('whisper').classList.add('show', 'why');
+  whisperUntil = game.time + 2.5 + hint.text.length * 0.045; // about how long it takes to read
+}
+
+// --- what it thinks ---
+function think(on) {
+  thinking = on; toldAt = -9;
+  $('think').setAttribute('aria-pressed', String(on));
+  $('thoughts').hidden = !on;
+  $('hud').classList.toggle('thinking', on);
+}
+function thoughts(now) {
+  const { ctx, dpr } = view, f = rec.last;
+  if (!f) return;
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  ctx.fillStyle = 'rgba(5,7,10,0.55)'; ctx.fillRect(0, 0, view.el.width, view.el.height);
+  const s = view.cam.s * dpr;
+  view.world(ctx, dpr);
+  beams(ctx, f, f.guesses.best, s, dpr, GOOD); average(ctx, f, s, dpr); guesses(ctx, f, s, dpr);
+  if (now - toldAt < 0.25) return; // numbers that can be read
+  toldAt = now;
+  const { best, worst } = f.guesses, pc = (v) => `${Math.round(v * 100)}%`;
+  $('tGuesses').textContent = f.rooms > 1 ? `${f.n} of them, in ${f.rooms} places.` : `${f.n} of them, spread ${cm(f.spread)}.`;
+  $('tBeams').textContent = f.fired ? `${f.fired} a look, ${f.hits} met a wall.` : 'None. The light is out.';
+  $('tFit').textContent = !f.fired ? 'Nothing to compare.' : best && worst && !Number.isNaN(best.fit) ? `Best guess ${pc(best.fit)}, worst ${pc(worst.fit)}. Hollow ones fit badly.` : 'No known wall in the light yet.';
+  $('tMap').textContent = game.me.plan ? 'Given to it. It adds nothing.' : f.drew ? 'Drawing, from the average guess (dashed ring).' : !f.fired ? 'Waiting for light.'
+    : f.fit < R.GAME_FILTER.searchBelowFit ? 'Waiting: what it sees does not fit.' : 'Waiting: the guesses are too far apart.';
 }
 
 function tips() {
@@ -183,6 +229,11 @@ function finish() {
   if (won && run.kind === 'floor' && !save.data.done.includes(game.level.id)) save.data.done.push(game.level.id);
   if (won && run.kind === 'endless') save.data.depth = Math.max(save.data.depth, run.depth);
   save.write();
+  if (run.kind === 'floor') save.data.losses[game.level.id] = won ? 0 : (save.data.losses[game.level.id] || 0) + 1; else run.losses = won ? 0 : (run.losses || 0) + 1;
+  rec.stop(); think(false);
+  taught = save.data.explain && !game.rival ? lesson(rec, game, save.data.lately) : null;
+  if (taught) save.data.lately = [taught.id, ...save.data.lately].slice(0, 2);
+  save.write();
   const told = ending(game, run.kind);
   letter($('endTitle'), told.title);
   $('endLine').textContent = told.line;
@@ -196,8 +247,9 @@ function finish() {
     return d;
   }));
   const lastFloor = run.kind === 'floor' && run.index === LEVELS.length - 1;
-  $('next').textContent = !won ? 'Try again' : run.kind === 'race' ? 'Another building' : lastFloor ? 'Keep going down' : 'Next floor';
-  $('again').hidden = !won;
+  onward = !won ? 'Try again' : run.kind === 'race' ? 'Another building' : lastFloor ? 'Keep going down' : 'Next floor';
+  $('next').textContent = taught ? 'Next' : onward;
+  $('again').hidden = !won && !taught; $('again').textContent = won ? 'Again' : 'Try again';
   $('who').hidden = !game.rival;
   reveal = { at: 0, mode: 'both', who: 'me', told: false, tale: { me: new Reveal(game, game.me), rival: game.rival && new Reveal(game, game.rival) } };
   press('mode', 'both'); press('who', 'me'); names('me');
@@ -205,6 +257,30 @@ function finish() {
   $('hud').classList.add('leaving');
   leaving = 1e-6; // the frame loop takes it from here
 }
+
+// --- one moment of it, explained ---
+let onward = '', replay = null, card = 0;
+function teach() {
+  if (!taught) return advance();
+  replay = new Replay(rec, taught); card = 0;
+  letter($('lessonTitle'), taught.title);
+  const f = rec.frames[taught.at];
+  $('lessonFrom').textContent = `From your run, ${Math.round(f.time)} seconds in`;
+  $('lessonTry').hidden = !bench.fits(taught.id);
+  turn(0);
+  show('lesson');
+}
+function turn(k) {
+  card = k;
+  const c = taught.cards[k], last = k === taught.cards.length - 1;
+  replay.card(c);
+  $('lessonText').textContent = c.text;
+  $('lessonKey').replaceChildren(...keyOf(c.show, rec.frames[c.hold === undefined ? taught.at : Math.max(c.hold, taught.from)]));
+  $('lessonNext').textContent = last ? onward : 'Next';
+  $('lessonSkip').hidden = last;
+  $('lessonDots').replaceChildren(...taught.cards.map((_, i) => { const d = document.createElement('li'); d.dataset.on = i === k; return d; }));
+}
+const nextCard = () => (card < taught.cards.length - 1 ? turn(card + 1) : advance());
 
 function advance() {
   const won = game.state === 'won';
@@ -249,6 +325,8 @@ function frame(ms) {
     if (k >= 1) toldAll();
     return;
   }
+  if (screen === 'lesson') { const b = $('lessonSpace').getBoundingClientRect(); replay.draw(view, { x: b.x, y: b.y, w: b.width, h: b.height }, dt, calm.matches); return; }
+  if (screen === 'lab') { view.pace(dt); bench.frame(dt, calm.matches, ms / 1000); return; }
   const cmd = pilot ? null : input.command();
   let heading = cmd?.heading ?? null;
   if (screen === 'play' && arrive > 0) {
@@ -260,14 +338,15 @@ function frame(ms) {
     leaving += dt;
     if (leaving > (calm.matches ? 0.05 : LEAVE)) { leaving = 0; show('end'); reveal.at = performance.now(); return; }
   } else if (screen !== 'paused') {
-    acc = Math.min(acc + dt, R.DT * 3);
+    acc = Math.min(acc + dt * (thinking && screen === 'play' ? SLOW : 1), R.DT * 3);
     while (acc >= R.DT) {
       acc -= R.DT;
       const go = pilot ? pilot.command() : input.command();
       heading = go.heading;
       game.tick(go);
+      const frame = screen === 'play' ? rec.note(game.time, game.feeling) : null;
       const events = game.drain();
-      if (screen === 'play') { events.forEach(hear); if (game.state === 'play') tips(); }
+      if (screen === 'play') { events.forEach(hear); if (game.state === 'play') { tips(); explain(frame); } }
       else if (game.state !== 'play') { home(); return; }
     }
   }
@@ -280,6 +359,7 @@ function frame(ms) {
   if (leaving && game.state === 'lost' && game.reason === 'battery') lamp = Math.max(0, 1 - gone * 2.2);
   view.pace(dt);
   view.draw(game, Math.min(1, acc / R.DT), dt, ms / 1000, screen === 'play' ? input.drag : null, { heading, lamp, gone });
+  if (thinking && screen !== 'title' && !leaving) thoughts(ms / 1000);
   if (screen === 'title') tear(view.doubt, game.me.filter.spread);
   if (screen === 'play') { hud(); if (!leaving && arrive <= 0) sound.update(game, dt); }
 }
@@ -312,10 +392,29 @@ $('resume').onclick = () => show('play');
 $('restart').onclick = () => start(run);
 $('quit').onclick = home;
 $('home').onclick = home;
-$('next').onclick = advance;
+$('next').onclick = teach;
+$('lessonNext').onclick = nextCard;
+$('lessonSkip').onclick = advance;
+$('lessonTry').onclick = () => { bench.open(taught.id); labFrom = 'lesson'; show('lab'); };
+$('bench').onclick = () => { bench.open(); labFrom = 'title'; show('lab'); };
+const leaveLab = () => { if (labFrom === 'lesson') show('lesson'); else home(); };
+$('labBack').onclick = leaveLab;
+// Press for a moment to hold it open, tap to leave it open.
+const press1 = () => { if (screen !== 'play' || arrive > 0 || game.rival || game.state !== 'play') return; thinkAt = performance.now(); if (thinking) { think(false); thinkAt = -1; } else think(true); };
+const release1 = () => { if (thinkAt > 0 && performance.now() - thinkAt > 350) think(false); thinkAt = 0; };
+$('think').addEventListener('pointerdown', (e) => { e.preventDefault(); press1(); });
+for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, release1);
+$('think').addEventListener('click', (e) => { if (e.detail === 0) { press1(); thinkAt = 0; } }); // from the keyboard or a screen reader
+window.addEventListener('keyup', (e) => { if (e.code === 'KeyT') release1(); });
 $('again').onclick = () => start(run);
 $('mode').onclick = (e) => { const m = e.target.dataset.mode; if (m) { reveal.mode = m; press('mode', m); } };
 $('who').onclick = (e) => { const w = e.target.dataset.who; if (w) { reveal.who = w; press('who', w); names(w); } };
+function setExplain(on) {
+  save.data.explain = on; save.write();
+  if (!on) $('whisper').classList.contains('why') && (whisperUntil = 0);
+  for (const id of ['explain', 'explain2']) { $(id).textContent = on ? 'Explanations on' : 'Explanations off'; $(id).setAttribute('aria-pressed', on); }
+}
+$('explain').onclick = $('explain2').onclick = () => setExplain(!save.data.explain);
 function setSound(on) {
   save.data.sound = on; save.write();
   sound.setOn(on);
@@ -330,18 +429,25 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   toldAll();
   if (e.code === 'Escape' || e.code === 'KeyP') { if (screen === 'play') pause(); else if (screen === 'paused') show('play'); }
+  if (e.code === 'KeyT' && !e.metaKey && !e.ctrlKey) press1();
+  if (e.code === 'Escape') { if (screen === 'lesson') advance(); else if (screen === 'lab') leaveLab(); }
+  if (screen === 'lesson' && e.code === 'ArrowRight') nextCard();
+  if (screen === 'lesson' && e.code === 'ArrowLeft' && card > 0) turn(card - 1);
   if (e.code === 'KeyM') setSound(!save.data.sound);
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 window.addEventListener('blur', () => { if (!params.has('auto')) pause(); });
 window.addEventListener('resize', () => { view.resize(); aim(); });
 
+const bench = new Bench(view, $);
+let labFrom = 'title';
 mark();
-letter($('pausedTitle'), 'Paused');
-setSound(save.data.sound);
+letter($('pausedTitle'), 'Paused'); letter($('labTitle'), 'Workbench');
+setSound(save.data.sound); setExplain(save.data.explain);
 home();
 if (params.has('floor')) start({ kind: 'floor', index: Math.max(0, LEVELS.findIndex((l) => l.id === params.get('floor'))) });
 else if (params.has('depth')) start({ kind: 'endless', seed: newSeed(), depth: Number(params.get('depth')) });
+else if (params.has('lab')) { bench.open(params.get('lab')); show('lab'); }
 else if (params.has('race')) start({ kind: 'race', seed: newSeed() });
 requestAnimationFrame(frame);
-window.lostRobot = { get game() { return game; }, get screen() { return screen; }, get run() { return run; }, view }; // for the browser tests
+window.lostRobot = { get game() { return game; }, get screen() { return screen; }, get run() { return run; }, get rec() { return rec; }, get taught() { return taught; }, get bench() { return bench; }, think: () => { if (thinking) thoughts(last / 1000); }, view }; // for the browser tests

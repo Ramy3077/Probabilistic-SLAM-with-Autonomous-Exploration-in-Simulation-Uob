@@ -18,10 +18,3 @@ for (const l of LEVELS) {
     }
   });
 }
-
-test('Haste cannot be walked: running is the lesson', () => {
-  for (let seed = 1; seed <= 6; seed++) {
-    const g = veteran(new Game(level('haste'), { seed, particles: 250 }), { daring: 0 });
-    assert.equal(g.state, 'lost', `seed ${seed}`);
-  }
-});

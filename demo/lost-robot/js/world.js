@@ -176,6 +176,8 @@ export class Body {
     this.bias = [0, 0]; // slowly wandering slip, as a share of speed
     this.bumped = false;
     this.wet = false;
+    this.slip = 1;     // how much worse the wheels are than usual (the workbench turns this)
+    this.noise = 0.01; // m, of one laser range
   }
 
   // Turn towards a heading (robot's own belief of its heading in `believed`).
@@ -194,8 +196,8 @@ export class Body {
   advance(dt) {
     const { rng, world, bias } = this;
     const keep = Math.exp(-dt / 1.6), kick = Math.sqrt(1 - keep * keep);
-    bias[0] = bias[0] * keep + rng.normal() * kick * 0.07;
-    bias[1] = bias[1] * keep + rng.normal() * kick * 0.075;
+    bias[0] = bias[0] * keep + rng.normal() * kick * 0.07 * this.slip;
+    bias[1] = bias[1] * keep + rng.normal() * kick * 0.075 * this.slip;
     const [x, y, th] = this.pose;
     this.wet = world.isWet(x, y);
     const grip = this.wet ? 0.38 + 0.25 * Math.abs(Math.sin(x * 9 + y * 7)) : 1;
@@ -242,7 +244,7 @@ export class Body {
     for (let k = 0; k < beams; k++) {
       if (k % every) { ranges[k] = NaN; continue; } // beam not fired
       const r = this.world.ray(x, y, th - Math.PI + k * inc, range);
-      if (r < range) ranges[k] = Math.max(0.05, r + this.rng.normal() * 0.01);
+      if (r < range) ranges[k] = Math.max(0.05, r + this.rng.normal() * this.noise);
     }
     return { ranges, angleMin: -Math.PI, angleInc: inc, rangeMin: 0.1, rangeMax: range };
   }
