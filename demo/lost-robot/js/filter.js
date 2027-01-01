@@ -65,6 +65,8 @@ export class ParticleFilter {
     this.spread = 0;
     this.fit = 1;
     this.resampled = false;
+    this.match = new Float64Array(n); // how well each guess fits, see _score (for display only)
+    this.judged = null; // called after weighting, before the bad guesses are dropped (for display only)
   }
 
   // Start with several hypotheses instead of one (game only). Every place gets
@@ -109,6 +111,7 @@ export class ParticleFilter {
 
     this.pose = this.estimate();
     this.spread = this._spread(this.pose);
+    this.judged?.(this, scan);
     if (this.effectiveSize() < n * cfg.resampleRatio) this._resample();
     if (this.spread <= cfg.mapMaxSpread && this.fit >= cfg.searchBelowFit) this.grid.integrate(this.pose, scan);
     return this.pose;
@@ -125,7 +128,7 @@ export class ParticleFilter {
       const a = angleMin + k * angleInc;
       bx.push(r * Math.cos(a)); by.push(r * Math.sin(a));
     }
-    loglik.fill(0);
+    loglik.fill(0); this.match.fill(NaN);
     if (!bx.length) return;
     const dist = g.distanceField(3 * cfg.sigmaHit);
     const { width: W, height: H, res, originX, originY, logOdds } = g;
@@ -144,7 +147,7 @@ export class ParticleFilter {
     let known = 0, near = 0;
     for (let i = 0; i < n; i++) {
       const c = Math.cos(th[i]), s = Math.sin(th[i]), wi = this.w[i];
-      let l = 0;
+      let l = 0, kn = 0, nr = 0;
       for (let k = 0; k < m; k++) {
         const j = Math.floor((x[i] + c * bx[k] - s * by[k] - originX) / res);
         const r = Math.floor((y[i] + s * bx[k] + c * by[k] - originY) / res);
@@ -152,10 +155,11 @@ export class ParticleFilter {
         const q = r * W + j;
         if (logOdds[q] === 0) { l += lu; continue; }
         const d = dist[q], t = d >= top ? last : (d * d * inv + 0.5) | 0;
-        known += wi; near += wi * hit[t];
+        known += wi; near += wi * hit[t]; kn++; nr += hit[t];
         l += logp[t];
       }
       loglik[i] = l;
+      if (kn > 4) this.match[i] = nr / kn;
     }
     // Share of known endpoints that land on a remembered wall (display and search).
     const f = known > 8 ? near / known : 1;
